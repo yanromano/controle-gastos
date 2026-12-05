@@ -345,7 +345,10 @@ type OFItemSync struct {
 	Discarded  int // left out by the user (ImportOpenFinance exclude)
 	// IOFRefunded: IOFs deleted because the card refunded them later.
 	IOFRefunded int
-	Error       string
+	// newAccount: a bank account appeared in the connection (its history
+	// came in), so the recurrences are looked for again
+	newAccount bool
+	Error      string
 	// BalanceError: the balances (cash accounts) could not be read; the
 	// transactions were still imported.
 	BalanceError string
@@ -419,7 +422,7 @@ func (s *Service) ImportOpenFinance(id int64, exclude []string) (OFItemSync, err
 	if _, err := s.applyOFBalances(); err != nil && r.Error == "" {
 		r.Error = ErrMessage(err)
 	}
-	if r.Error == "" && (it.SyncedAt.IsZero() || r.Imported >= ofBulkImport) {
+	if r.Error == "" && (it.SyncedAt.IsZero() || r.Imported >= ofBulkImport || r.newAccount) {
 		s.SuggestRecurrences() // best effort: the import itself is done
 	}
 	if r.Error != "" {
@@ -443,7 +446,7 @@ func (s *Service) SyncOpenFinance() (OFSync, error) {
 		r := s.syncItem(it, nil)
 		out.Items = append(out.Items, r)
 		out.Imported += r.Imported
-		bulk = bulk || (r.Error == "" && (it.SyncedAt.IsZero() || r.Imported >= ofBulkImport))
+		bulk = bulk || (r.Error == "" && (it.SyncedAt.IsZero() || r.Imported >= ofBulkImport || r.newAccount))
 	}
 	if out.CashUpdated, err = s.applyOFBalances(); err != nil {
 		return out, err
@@ -475,6 +478,7 @@ func (s *Service) syncItem(it db.OpenFinanceItem, exclude map[string]bool) OFIte
 		if berr := s.readOFBalances(it); berr != nil {
 			r.BalanceError = berr.Error()
 		} else {
+			r.newAccount = s.ofGotAccount(it)
 			r.CashLinked = s.ofEnsureCash(it)
 		}
 		for _, row := range rows {
@@ -779,8 +783,26 @@ func isOwnTransfer(a OFAccount, t OFTransaction, desc string, out bool) bool {
 	}
 	if _, after, ok := strings.Cut(desc, "|"); ok {
 		other += " | " + after
+	} else {
+		// the name inside the bank's own text ("PIX ENVIADO - DES Yan Romano 09/10")
+		other += " | " + desc
 	}
-	return strings.Contains(fold(other), owner)
+	return strings.Contains(fold(other), owner) || hasWords(other, ofShortName(owner))
+}
+
+// ofShortName is the first and last of a full name: banks often write the
+// holder as "Yan Romano" for "Yan Xavier Romano".
+func ofShortName(owner string) string {
+	f := strings.Fields(owner)
+	return f[0] + " " + f[len(f)-1]
+}
+
+// hasWords reports whether text holds the words of phrase in a row, whole.
+func hasWords(text, phrase string) bool {
+	split := func(s string) string {
+		return " " + strings.Join(strings.FieldsFunc(fold(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }), " ") + " "
+	}
+	return strings.Contains(split(text), split(phrase))
 }
 
 var reInvestment = regexp.MustCompile(`^(aplicacao|resgate|investimento|compra|venda)( (em|de|do|da|no|na))? (rdb|cdb|lci|lca|lc|cri|cra|poupanca|tesouro|fundo|fundos|investimento|investimentos|acoes|criptomoedas?|cripto|bitcoin)\b`)

@@ -130,7 +130,10 @@ tudo") deletes the wallet's imported transactions and seen marks and syncs from 
 appears in a connection already synced (MeuPluggy sharing a second bank) is read from `import_from` (`ofNewAccount`:
 not among the balances of the last sync), and when the cash follows only Open Finance its balance gets a cash account
 too (never one the person removed: only balances unknown before count). An income whose description or Pluggy
-category says pay (`isSalary`) goes to Salário. `OpenFinanceLeftOut`
+category says pay (`isSalary`) goes to Salário. `isOwnTransfer` also finds the holder inside the bank's own text and
+by first + last name ("PIX ENVIADO - DES Ana Souza" for Ana Maria Souza). Recurrence names and keys (`recName`,
+`recKey`) drop what follows " - " in a bank text without "|" (documents, accounts) and any word with digits;
+suggestions below `recMinAmount` are not made; a bank account new to a connection also triggers them. `OpenFinanceLeftOut`
 (`list_open_finance_left_out`, "O que ficou de fora" at `/perfil/open-finance/{id}/fora?mes=`) re-reads a month from
 the bank and lists the rows the rules keep out, with the reason: it explains a month that spent more than it earned.
 

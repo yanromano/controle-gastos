@@ -151,7 +151,7 @@ func (s *Service) ofEnsureCash(it db.OpenFinanceItem) []string {
 		name := ofAccountName(b.Name, it.Connector)
 		id, err := s.SaveCashAccount(CashAccountIn{Name: name})
 		if err != nil { // two accounts of the same bank: tell them apart
-			name = b.Name
+			name = ofAccountName(b.Name, it.Connector) + " · " + ofSubtypeLabel(b.Subtype)
 			if id, err = s.SaveCashAccount(CashAccountIn{Name: name}); err != nil {
 				continue
 			}
@@ -165,6 +165,44 @@ func (s *Service) ofEnsureCash(it db.OpenFinanceItem) []string {
 		Audit("open_finance_cash_linked", "ledger_id", s.st.LedgerID(), "item", it.ID, "accounts", len(names))
 	}
 	return names
+}
+
+// ofGotAccount reports whether the balances just read show a bank account
+// the connection did not have at its last sync.
+func (s *Service) ofGotAccount(it db.OpenFinanceItem) bool {
+	if it.SyncedAt.IsZero() || len(it.Balances) == 0 {
+		return false
+	}
+	known := map[string]bool{}
+	for _, b := range it.Balances {
+		known[b.ID] = true
+	}
+	fresh, err := s.st.OpenFinanceItem(it.ID)
+	if err != nil {
+		return false
+	}
+	for _, b := range fresh.Balances {
+		if b.Kind == "account" && !known[b.ID] {
+			return true
+		}
+	}
+	return false
+}
+
+// ofSubtypeLabel names the kind of a bank account, to tell apart two accounts
+// of the same bank.
+func ofSubtypeLabel(subtype string) string {
+	switch strings.ToUpper(subtype) {
+	case "CHECKING_ACCOUNT":
+		return "corrente"
+	case "SAVINGS_ACCOUNT":
+		return "poupança"
+	case "PAYMENT_ACCOUNT":
+		return "pagamento"
+	case "":
+		return "outra"
+	}
+	return strings.ToLower(strings.ReplaceAll(subtype, "_", " "))
 }
 
 // ofAccountName shortens a bank account's name for the cash list:
@@ -190,7 +228,7 @@ func isSalary(desc, category string) bool {
 		return true
 	}
 	d := fold(desc)
-	for _, w := range []string{"salario", "folha de pagamento", "pagto folha", "pgto folha", "credito folha", "proventos", "pro labore", "pro-labore", "prolabore"} {
+	for _, w := range []string{"salario", "c/sal", "folha de pagamento", "pagto folha", "pgto folha", "credito folha", "proventos", "pro labore", "pro-labore", "prolabore"} {
 		if strings.Contains(d, w) {
 			return true
 		}
@@ -332,7 +370,8 @@ const (
 	recLookback    = 6  // months of history read
 	recMaxNew      = 40 // suggestions created at once
 	recMaxDismiss  = 300
-	recSpreadLimit = 35 // % around the median a value may be and still be "the same bill"
+	recSpreadLimit = 35  // % around the median a value may be and still be "the same bill"
+	recMinAmount   = 500 // centavos: a yield of R$ 0,01 a month is not a bill to plan for
 )
 
 // transferWords start a bank description that names nobody.
@@ -343,8 +382,13 @@ var transferWords = map[string]bool{"transferencia": true, "pix": true, "pagamen
 // recKey identifies who a transaction is with, for telling what repeats:
 // "" when the description names nobody.
 func recKey(desc string) string {
-	merchant := ofMerchant(desc)
-	k := descKey(reParcelSuffix.ReplaceAllString(merchant, "$1"))
+	var words []string
+	for _, w := range strings.Fields(descKey(recName(desc))) {
+		if !strings.ContainsAny(w, "0123456789") {
+			words = append(words, w)
+		}
+	}
+	k := strings.Join(words, " ")
 	if k == "" {
 		return ""
 	}
@@ -352,6 +396,20 @@ func recKey(desc string) string {
 		return ""
 	}
 	return k
+}
+
+// recName is who a transaction is with, as a recurrence's name: the other
+// side of a transfer, or the bank's own text without what comes after " - "
+// (a document, a date, an account: "TRANSF SALDO C/SAL P/CC - BCO 237 ...")
+// and without a parcel.
+func recName(desc string) string {
+	merchant := ofMerchant(desc)
+	if !strings.Contains(desc, "|") {
+		if head, _, ok := strings.Cut(merchant, " - "); ok && strings.TrimSpace(head) != "" {
+			merchant = head
+		}
+	}
+	return strings.TrimSpace(reParcelSuffix.ReplaceAllString(merchant, "$1"))
 }
 
 func firstWordAny(k string) string {
@@ -491,10 +549,10 @@ func (s *Service) SuggestRecurrences() (int, error) {
 				near++
 			}
 		}
-		if median <= 0 || near < 3 || abs64(last.Amount-median)*100 > median*recSpreadLimit {
+		if median < recMinAmount || near < 3 || abs64(last.Amount-median)*100 > median*recSpreadLimit {
 			continue // the values are all over the place
 		}
-		desc := strings.TrimSpace(reParcelSuffix.ReplaceAllString(ofMerchant(last.Description), "$1"))
+		desc := recName(last.Description)
 		in := RecIn{Kind: sr.kind, Description: desc, Category: CategoryRef{ID: last.CategoryID}, Amount: last.Amount,
 			Day: days[len(days)/2], Interval: 1, Start: lastMonth.Add(1), EndMode: finance.EndNever, Pending: true}
 		if sr.kind == finance.Expense {

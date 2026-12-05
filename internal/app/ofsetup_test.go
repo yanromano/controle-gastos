@@ -443,31 +443,52 @@ func TestOpenFinanceSecondBank(t *testing.T) {
 	}
 
 	// the salary bank shows up later, with months of history
-	brad := OFAccount{ID: "acc-brad", Type: "BANK", Currency: "BRL", Name: "Banco Bradesco S.A. - Conta Corrente", Balance: 2500, Owner: owner}
-	f.accounts["item-00000001"] = []OFAccount{nu, brad}
-	for _, m := range []string{"07", "08", "09", "10", "11"} {
+	// two accounts under one name (savings and checking), the bank's own
+	// texts: the salary moved from the salary account, and the Pix to the
+	// other bank naming the holder by first and last name only
+	poup := OFAccount{ID: "acc-poup", Type: "BANK", Subtype: "SAVINGS_ACCOUNT", Currency: "BRL", Name: "Banco Bradesco 0001234-5", Balance: 0, Owner: owner}
+	brad := OFAccount{ID: "acc-brad", Type: "BANK", Subtype: "CHECKING_ACCOUNT", Currency: "BRL", Name: "Banco Bradesco 0001234-5", Balance: 2500, Owner: owner}
+	f.accounts["item-00000001"] = []OFAccount{nu, poup, brad}
+	for i, m := range []string{"07", "08", "09", "10", "11"} {
 		f.txs["acc-brad"] = append(f.txs["acc-brad"],
-			ofTx("sal"+m, "2026-"+m+"-05", "CREDIT", 6000, "CRED SALARIO EMPRESA EXEMPLO LTDA"),
-			ofTx("out"+m, "2026-"+m+"-08", "DEBIT", -5000, "Transferência enviada|MARIA EXEMPLO SOUZA"))
+			ofTx("sal"+m, "2026-"+m+"-05", "CREDIT", 6000, fmt.Sprintf("TRANSF SALDO C/SAL P/CC - BCO 237 AGE 00348 CTA 0017941-8 - DOCTO: %d00348", i+4)),
+			ofTx("out"+m, "2026-"+m+"-08", "DEBIT", -5000, "PIX ENVIADO - DES Maria Souza "+m+"/"+m+" - DOCTO: 13551"+m),
+			ofTx("yld"+m, "2026-"+m+"-10", "CREDIT", 0.01, "RENTAB.INVEST FACILCRED* - DOCTO: 50439"+m))
 	}
+	// someone else with the holder's surname is not the holder
+	f.txs["acc-brad"] = append(f.txs["acc-brad"], ofTx("dad", "2026-11-20", "DEBIT", -300, "PIX ENVIADO - DES Paulo Souza 20/11 - DOCTO: 77"))
 	res, err = s.SyncOpenFinance()
-	if err != nil || res.Imported != 5 || len(res.Items[0].CashLinked) != 1 || !strings.Contains(res.Items[0].CashLinked[0], "Bradesco") {
+	if err != nil || res.Imported != 11 || len(res.Items[0].CashLinked) != 2 || res.Suggested != 1 {
 		t.Fatalf("second bank: %+v %v", res, err)
+	}
+	if got := strings.Join(res.Items[0].CashLinked, ";"); got != "Banco Bradesco 0001234-5;Banco Bradesco 0001234-5 · corrente" {
+		t.Fatalf("accounts told apart: %s", got)
 	}
 	txs, _ := s.st.Transactions(d("2026-06-01"), d("2026-12-31"))
 	for _, e := range txs {
-		if e.Kind != finance.Income || e.Category != "Salário" || e.Amount != 600000 {
-			t.Fatalf("only the salaries come in: %+v", e)
+		switch {
+		case strings.HasPrefix(e.Description, "TRANSF SALDO"):
+			if e.Kind != finance.Income || e.Category != "Salário" || e.Amount != 600000 {
+				t.Fatalf("salary: %+v", e)
+			}
+		case strings.HasPrefix(e.Description, "RENTAB"), strings.Contains(e.Description, "Paulo Souza"):
+		default:
+			t.Fatalf("only the salaries, the yield and the Pix to someone else come in: %+v", e)
 		}
 	}
 	snap, _ := s.st.LatestSnapshot()
 	if snap.Amount != 350000 {
 		t.Fatalf("cash = both banks: %+v", snap)
 	}
+	// the salary is suggested as a monthly income, the R$ 0,01 yield is not
+	sugs, _ := s.Suggestions()
+	if len(sugs) != 1 || sugs[0].Rec.Kind != finance.Income || sugs[0].Rec.Amount != 600000 || sugs[0].Rec.Description != "TRANSF SALDO C/SAL P/CC" {
+		t.Fatalf("suggestions: %+v", sugs)
+	}
 	// the person removes the Bradesco cash account: it is not created again
 	accs, _ := s.st.CashAccounts()
 	for _, a := range accs {
-		if strings.Contains(a.Name, "Bradesco") {
+		if strings.Contains(a.Name, "corrente") {
 			if _, err := s.DeleteCashAccount(a.ID); err != nil {
 				t.Fatal(err)
 			}
