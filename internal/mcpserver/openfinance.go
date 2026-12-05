@@ -220,6 +220,7 @@ func (t *tools) listOpenFinanceLeftOut(ctx context.Context, _ *mcp.CallToolReque
 
 type cardBillOut struct {
 	Account      string   `json:"account" jsonschema:"cartão no banco"`
+	BillID       string   `json:"bill_id" jsonschema:"fatura no banco (list_card_bill_items)"`
 	Month        string   `json:"month" jsonschema:"fatura no app (AAAA-MM, o mês em que fechou)"`
 	Close        string   `json:"close,omitempty" jsonschema:"fechamento informado pelo banco"`
 	Due          string   `json:"due"`
@@ -253,10 +254,44 @@ func (t *tools) listCardBills(ctx context.Context, _ *mcp.CallToolRequest, in of
 		return d.Format("2006-01-02")
 	}
 	for _, b := range bills {
-		out.Bills = append(out.Bills, cardBillOut{Account: b.Account, Month: b.Month.String(), Close: day(b.Close), Due: day(b.Due),
+		out.Bills = append(out.Bills, cardBillOut{Account: b.Account, BillID: b.BillID, Month: b.Month.String(), Close: day(b.Close), Due: day(b.Due),
 			BankTotal: money(b.BankTotal), MinPayment: money(b.MinPayment), Paid: money(b.Paid), PaidOn: day(b.PaidOn), Charges: money(b.Charges),
 			LinkedCount: b.LinkedCount, LinkedDebit: money(b.LinkedDebit), LinkedCredit: money(b.LinkedCred),
 			AppTotal: money(b.AppTotal), AppCount: b.AppCount, Difference: money(b.Diff())})
+	}
+	return nil, out, nil
+}
+
+type cardBillItemsIn struct {
+	ID     int64  `json:"id" jsonschema:"conexão (list_open_finance)"`
+	BillID string `json:"bill_id" jsonschema:"fatura do banco (bill_id em list_card_bills)"`
+}
+
+type cardBillItemOut struct {
+	Date        string   `json:"date"`
+	Description string   `json:"description"`
+	Amount      moneyOut `json:"amount" jsonschema:"positivo: cobrança; negativo: crédito"`
+	Parcel      string   `json:"parcel,omitempty" jsonschema:"n/total de uma compra parcelada"`
+	Status      string   `json:"status" jsonschema:"novo = entra (ou já entrou) como lançamento; não entra = fica de fora"`
+	Note        string   `json:"note,omitempty"`
+}
+
+type cardBillItemsOut struct {
+	Items []cardBillItemOut `json:"items"`
+}
+
+func (t *tools) listCardBillItems(ctx context.Context, _ *mcp.CallToolRequest, in cardBillItemsIn) (*mcp.CallToolResult, cardBillItemsOut, error) {
+	out := cardBillItemsOut{Items: []cardBillItemOut{}}
+	items, err := t.svcFor(ctx).CardBillItems(in.ID, in.BillID)
+	if err != nil {
+		return nil, out, toolErr(err)
+	}
+	for _, r := range items {
+		o := cardBillItemOut{Date: r.Date.Format("2006-01-02"), Description: r.Description, Amount: money(r.Amount), Status: r.Status, Note: r.Note}
+		if r.Total > 0 {
+			o.Parcel = fmt.Sprintf("%d/%d", r.N, r.Total)
+		}
+		out.Items = append(out.Items, o)
 	}
 	return nil, out, nil
 }

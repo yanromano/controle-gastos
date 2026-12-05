@@ -616,6 +616,8 @@ type ofCand struct {
 	person bool
 	// topUp: money the card put on the account to pay a Pix on credit.
 	topUp bool
+	// bill: the bank's bill (fatura) of a card transaction, when it tells
+	bill string
 }
 
 func (s *Service) ofCandidate(a OFAccount, t OFTransaction, importFrom time.Time, household []string) ofCand {
@@ -625,6 +627,7 @@ func (s *Service) ofCandidate(a OFAccount, t OFTransaction, importFrom time.Time
 	credit := strings.EqualFold(a.Type, "CREDIT")
 	c.card = credit
 	if credit && t.CreditCardMetadata != nil {
+		c.bill = t.CreditCardMetadata.BillID
 		if d := ofDate(t.CreditCardMetadata.PurchaseDate, s.loc); !d.IsZero() {
 			date, c.at = d, ofMoment(t.CreditCardMetadata.PurchaseDate)
 		}

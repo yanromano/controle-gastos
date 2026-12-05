@@ -157,3 +157,57 @@ func ofAppCard(cards []finance.CreditCard, a OFAccount) finance.CreditCard {
 	}
 	return finance.CreditCard{}
 }
+
+// CardBillItem is a card transaction the bank put on a bill, with what the
+// import did with it.
+type CardBillItem struct {
+	Date        time.Time
+	Description string
+	Amount      int64 // positive: a charge; negative: a credit
+	N, Total    int   // parcel n of total (0 = à vista)
+	Status      string
+	Note        string // why it is out, when it is
+}
+
+// CardBillItems lists the card transactions the bank links to one of its
+// bills, each with what the import does with it: what the bank charged on
+// that fatura, line by line, to find what the app's fatura lacks.
+func (s *Service) CardBillItems(id int64, billID string) ([]CardBillItem, error) {
+	if s.client() == nil {
+		return nil, s.errOFOff()
+	}
+	it, err := s.st.OpenFinanceItem(id)
+	if err != nil {
+		return nil, notFound(err, "conexão")
+	}
+	pi, err := s.of.Item(s.st.Context(), it.ItemID)
+	if err != nil {
+		return nil, err
+	}
+	if pi.ClientUserID != s.of.ClientUserID(s.st.LedgerID()) {
+		return nil, invalid("%s", OFOrphanMsg)
+	}
+	cands, err := s.ofFetch(it, func(OFAccount) time.Time { return time.Time{} })
+	if err != nil {
+		return nil, err
+	}
+	var out []CardBillItem
+	for _, c := range cands {
+		if !c.card || c.bill != billID {
+			continue
+		}
+		r := CardBillItem{Date: c.tx.Date, Description: c.tx.Description, Amount: c.tx.Amount, N: c.n, Total: c.total, Status: OFNew}
+		if c.tx.Kind == finance.Income {
+			r.Amount = -r.Amount
+		}
+		switch {
+		case c.ignore:
+			r.Status, r.Note = OFSkipped, "fora da importação (pendente, sem data ou antes da data inicial)"
+		case c.skip != "":
+			r.Status, r.Note = OFSkipped, c.skip
+		}
+		out = append(out, r)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Date.Before(out[j].Date) })
+	return out, nil
+}

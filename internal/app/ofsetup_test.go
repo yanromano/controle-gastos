@@ -552,6 +552,12 @@ func TestCardBills(t *testing.T) {
 	if oct.Month.String() != "2026-10" || oct.Paid != 0 || oct.LinkedCount != 0 {
 		t.Fatalf("october: %+v", oct)
 	}
+	// line by line: two charges in, the payment out with its reason
+	items, err := s.CardBillItems(it.ID, "b-nov")
+	if err != nil || len(items) != 3 || items[2].Amount != -150000 || items[2].Status != OFSkipped || items[2].Note == "" ||
+		items[0].Amount <= 0 || items[0].Status != OFNew {
+		t.Fatalf("items: %+v %v", items, err)
+	}
 }
 
 func sumItems(es []finance.Entry) int64 {
