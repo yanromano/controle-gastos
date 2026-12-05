@@ -490,6 +490,61 @@ func (s *Service) SuggestRecurrences() (int, error) {
 	return n, nil
 }
 
+// ---------- what the rules left out ----------
+
+// OpenFinanceLeftOut lists what the import rules keep out of a connection in
+// a month (0 = the whole history): card payments, transfers between the
+// person's own accounts, investments, the account's side of a Pix on credit.
+// It answers "where did the money come from": a month that spent more than it
+// earned was paid by something here, or by money already in the account.
+// Read only; the rows the person discarded or deleted are not here.
+func (s *Service) OpenFinanceLeftOut(id int64, m finance.Month) (OFPreview, error) {
+	if s.client() == nil {
+		return OFPreview{}, s.errOFOff()
+	}
+	it, err := s.st.OpenFinanceItem(id)
+	if err != nil {
+		return OFPreview{}, notFound(err, "conexão")
+	}
+	p := OFPreview{Item: it}
+	pi, err := s.of.Item(s.st.Context(), it.ItemID)
+	if err != nil {
+		return p, err
+	}
+	if pi.ClientUserID != s.of.ClientUserID(s.st.LedgerID()) {
+		return p, invalid("%s", OFOrphanMsg)
+	}
+	p.Status = pi.Status
+	lo, hi := it.ImportFrom, s.Today()
+	if m != 0 {
+		lo, hi = m.First(), m.Last()
+	}
+	// a little earlier: a Pix on credit pairs lines a day apart
+	since := lo
+	if !since.IsZero() {
+		since = since.AddDate(0, 0, -3)
+	}
+	cands, err := s.ofFetch(it, func(OFAccount) time.Time { return since })
+	if err != nil {
+		return p, err
+	}
+	for _, c := range cands {
+		if c.ignore || c.skip == "" || c.tx.Date.Before(lo) || c.tx.Date.After(hi) {
+			continue
+		}
+		p.Rows = append(p.Rows, OFRow{ID: c.ext, Card: c.card, Date: c.tx.Date, Description: c.tx.Description,
+			Amount: c.tx.Amount, Kind: c.tx.Kind, Payment: c.tx.Payment, Status: OFSkipped, Note: c.skip})
+		if c.tx.Kind == finance.Income {
+			p.IncomeTotal += c.tx.Amount
+		} else {
+			p.NewTotal += c.tx.Amount
+		}
+	}
+	sort.SliceStable(p.Rows, func(i, j int) bool { return p.Rows[i].Date.Before(p.Rows[j].Date) })
+	p.Skipped = len(p.Rows)
+	return p, nil
+}
+
 // ---------- starting over ----------
 
 // ReimportOpenFinance throws away everything the connections imported and

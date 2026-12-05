@@ -260,8 +260,15 @@
 {{end}}
 {{if and (eq .Tab "open-finance") .OFEnabled .OFPreview}}{{with .OFPreview}}
 <article class="card" id="revisar">
+  {{if $.OFLeftOut}}
+  <div class="card-head"><h2>Fora dos lançamentos · {{or .Item.Connector "Banco"}}</h2><a class="link" href="/perfil/open-finance">voltar</a></div>
+  <p class="month-nav"><a class="link" href="/perfil/open-finance/{{.Item.ID}}/fora?mes={{$.OFPrev}}">← {{$.OFPrev.Label}}</a> · <b>{{$.OFMonth.LongLabel}}</b> · <a class="link" href="/perfil/open-finance/{{.Item.ID}}/fora?mes={{$.OFNext}}">{{$.OFNext.Label}} →</a></p>
+  <p><b>{{.Skipped}}</b> linha(s) do banco que não viram lançamento: <b>+{{brl .IncomeTotal}}</b> em entradas e <b>{{brl .NewTotal}}</b> em saídas.</p>
+  <p class="hint">Pagamento da fatura, transferências entre suas contas, aplicações e resgates e o lado da conta de um Pix no crédito ficam de fora para não contar o mesmo dinheiro duas vezes. Se um mês gastou mais do que entrou, o dinheiro veio daqui ou do saldo que já estava na conta. Algo aqui é renda de verdade? Lance como receita.</p>
+  {{else}}
   <div class="card-head"><h2>Revisar importação · {{or .Item.Connector "Banco"}}</h2><a class="link" href="/perfil/open-finance">voltar</a></div>
   <p><b>{{.New}}</b> novo(s){{if .NewTotal}} ({{brl .NewTotal}} em gastos){{end}} · <b>{{.Recurrence}}</b> confirmando recorrências · <b>{{.Duplicates}}</b> já lançado(s) · <b>{{.Skipped}}</b> que não entram.</p>
+  {{end}}
   <p class="hint">Isto é o que a próxima sincronização vai trazer (ela roda sozinha todo dia). Marque <b>Desconsiderar</b> no que não deve entrar (um pix pequeno, um repasse) e importe agora: essas linhas nunca entram. Apagar um lançamento já importado tem o mesmo efeito.</p>
   {{if .Rows}}
   <div class="card-actions of-bulk" id="of-bulk" hidden>
@@ -283,12 +290,14 @@
     {{end}}
     </tbody>
   </table>
-  {{else}}<p class="muted">O banco não trouxe nenhuma transação nova.</p>{{end}}
+  {{else}}<p class="muted">{{if $.OFLeftOut}}Nada ficou de fora neste mês.{{else}}O banco não trouxe nenhuma transação nova.{{end}}</p>{{end}}
+  {{if not $.OFLeftOut}}
   <form method="post" action="/config/open-finance/{{.Item.ID}}/importar" class="card-actions" id="of-import">
     <button class="btn primary">Importar {{.New}} novo(s){{if .Recurrence}} e confirmar {{.Recurrence}}{{end}}</button>
     <span class="muted" id="of-discard-count" role="status"></span>
     <a class="btn ghost" href="/perfil/open-finance">Agora não</a>
   </form>
+  {{end}}
 </article>
 {{end}}{{else if and (eq .Tab "open-finance") .OFAllowed}}
 <div class="of-page narrow-col">
@@ -333,6 +342,7 @@
         <details class="of-more" data-menu><summary class="btn small ghost" aria-label="Opções">⋯</summary>
           <div class="menu-panel" role="menu">
             <a role="menuitem" href="/perfil/open-finance/{{.ID}}/revisar">O que vem a seguir</a>
+            <a role="menuitem" href="/perfil/open-finance/{{.ID}}/fora">O que ficou de fora</a>
             <form method="post" action="/config/open-finance/{{.ID}}/conta"{{if not .BankEnabled}} data-confirm="Importar também a conta (pix, débito, boletos, receitas)? Investimentos e transferências entre contas suas ficam de fora."{{end}}><input type="hidden" name="on" value="{{if .BankEnabled}}0{{else}}1{{end}}"><button role="menuitem" class="menu-btn">{{if .BankEnabled}}Só cartão{{else}}Incluir conta corrente{{end}}</button></form>
             <button type="button" role="menuitem" class="menu-btn" data-of-renew="{{.ID}}" data-of-item="{{.ItemID}}">Renovar acesso</button>
             <form method="post" action="/config/open-finance/{{.ID}}/remover" data-confirm="Desconectar este banco? Os lançamentos já importados ficam."><button role="menuitem" class="menu-btn danger-text">Desconectar</button></form>

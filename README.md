@@ -108,6 +108,9 @@ sem essa chave o módulo não funciona. Depois, "Conectar banco" abre o widget d
   em Recorrentes o que se repete todo mês (assinaturas, aluguel, salário); nada disso mexe no que foi configurado à
   mão. "Sugerir pelo histórico" (ou `suggest_recurrences`) repete a busca quando quiser;
 - Pix pago com o cartão de crédito conta uma vez, pelo cartão; "saldo em atraso" da fatura não é compra;
+- **O que ficou de fora** (⋯ no banco, ou `list_open_finance_left_out`): o que o banco mostrou num mês e não virou
+  lançamento, com o motivo (fatura, transferência entre contas suas, aplicação/resgate…). Explica um mês que gastou
+  mais do que entrou;
 - **Reimportar tudo** (aba Open Finance → Como funciona, ou `reimport_open_finance`): apaga o que veio do Open
   Finance e lê o histórico de novo, para quem conectou o banco antes de configurar o app.
 

@@ -180,6 +180,43 @@ func (t *tools) previewOpenFinance(ctx context.Context, _ *mcp.CallToolRequest, 
 	return nil, out, nil
 }
 
+type ofLeftOutIn struct {
+	ID    int64  `json:"id" jsonschema:"conexão (list_open_finance)"`
+	Month string `json:"month,omitempty" jsonschema:"mês AAAA-MM; vazio = todo o histórico importado"`
+}
+
+type ofLeftOutOut struct {
+	ID           int64      `json:"id"`
+	Bank         string     `json:"bank"`
+	Month        string     `json:"month,omitempty"`
+	Count        int        `json:"count"`
+	IncomeTotal  moneyOut   `json:"income_total" jsonschema:"soma das entradas deixadas de fora"`
+	ExpenseTotal moneyOut   `json:"expense_total" jsonschema:"soma das saídas deixadas de fora"`
+	Rows         []ofRowOut `json:"rows"`
+}
+
+func (t *tools) listOpenFinanceLeftOut(ctx context.Context, _ *mcp.CallToolRequest, in ofLeftOutIn) (*mcp.CallToolResult, ofLeftOutOut, error) {
+	out := ofLeftOutOut{ID: in.ID, Month: in.Month, Rows: []ofRowOut{}}
+	m, err := month(in.Month)
+	if err != nil {
+		return nil, out, toolErr(err)
+	}
+	p, err := t.svcFor(ctx).OpenFinanceLeftOut(in.ID, m)
+	if err != nil {
+		return nil, out, toolErr(err)
+	}
+	out.Bank, out.Count, out.IncomeTotal, out.ExpenseTotal = p.Item.Connector, p.Skipped, money(p.IncomeTotal), money(p.NewTotal)
+	for _, r := range p.Rows {
+		acc := "conta"
+		if r.Card {
+			acc = "cartao"
+		}
+		out.Rows = append(out.Rows, ofRowOut{ID: r.ID, Account: acc, Date: r.Date.Format("2006-01-02"), Kind: string(r.Kind), Description: r.Description,
+			Amount: money(r.Amount), Payment: string(r.Payment), Status: r.Status, Note: r.Note})
+	}
+	return nil, out, nil
+}
+
 type ofImportIn struct {
 	ID      int64    `json:"id" jsonschema:"conexão (list_open_finance)"`
 	Exclude []string `json:"exclude,omitempty" jsonschema:"ids das linhas do preview que o usuário quer desconsiderar (nunca entram)"`

@@ -128,6 +128,14 @@ func TestOpenFinanceWeb(t *testing.T) {
 	if !strings.Contains(res.Header.Get("Location"), url.QueryEscape("nenhum lançamento novo")) {
 		t.Fatalf("resync: %s", res.Header.Get("Location"))
 	}
+	// what the rules kept out of a month, without anything to import
+	fo := string(mustGet(t, client, ts.URL+"/perfil/open-finance/1/fora?mes=2026-11"))
+	if !strings.Contains(fo, "Fora dos lançamentos") || !strings.Contains(fo, "Novembro de 2026") || strings.Contains(fo, `id="of-import"`) {
+		t.Fatal("left-out page")
+	}
+	if res, _ = client.Get(ts.URL + "/perfil/open-finance/1/fora?mes=nov"); res.StatusCode != http.StatusBadRequest {
+		t.Fatalf("bad month: %d", res.StatusCode)
+	}
 	// a cash account follows the balances the sync read
 	if res, _ = client.PostForm(ts.URL+"/config/contas", url.Values{"name": {"Itaú"}, "cdi_pct": {"100"}}); res.StatusCode != http.StatusSeeOther {
 		t.Fatalf("cash account: %d", res.StatusCode)

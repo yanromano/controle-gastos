@@ -315,7 +315,8 @@ type OFPreview struct {
 	Status                               string // Pluggy item status
 	Rows                                 []OFRow
 	New, Recurrence, Duplicates, Skipped int
-	NewTotal                             int64 // sum of the new expenses
+	NewTotal                             int64 // sum of the new expenses (OpenFinanceLeftOut: of the expenses left out)
+	IncomeTotal                          int64 // OpenFinanceLeftOut: sum of the income left out
 }
 
 // SetOpenFinanceBank turns importing a connection's bank accounts (pix,
@@ -524,19 +525,7 @@ func (s *Service) ofRows(it db.OpenFinanceItem) (status string, rows []OFRow, er
 			}
 		}
 	}
-	accounts, err := s.of.Accounts(ctx, it.ItemID)
-	if err != nil {
-		return pi.Status, nil, err
-	}
-	household, err := s.householdNames()
-	if err != nil {
-		return pi.Status, nil, err
-	}
-	var cands []ofCand
-	for _, a := range accounts {
-		if !strings.EqualFold(a.Type, "CREDIT") && !it.BankEnabled {
-			continue // cards only: the account is the user's choice
-		}
+	cands, err := s.ofFetch(it, func(a OFAccount) time.Time {
 		since := from
 		if strings.EqualFold(a.Type, "CREDIT") {
 			// refunds of an IOF come a fatura or two later: look back far
@@ -548,17 +537,42 @@ func (s *Service) ofRows(it db.OpenFinanceItem) (status string, rows []OFRow, er
 				}
 			}
 		}
-		txs, err := s.of.Transactions(ctx, a.ID, since)
+		return since
+	})
+	if err != nil {
+		return pi.Status, nil, err
+	}
+	rows, err = s.decide(cands)
+	return pi.Status, rows, err
+}
+
+// ofFetch reads the transactions of the item's accounts it imports (the
+// card, and the account when turned on), each since its date, and maps them.
+func (s *Service) ofFetch(it db.OpenFinanceItem, since func(OFAccount) time.Time) ([]ofCand, error) {
+	ctx := s.st.Context()
+	accounts, err := s.of.Accounts(ctx, it.ItemID)
+	if err != nil {
+		return nil, err
+	}
+	household, err := s.householdNames()
+	if err != nil {
+		return nil, err
+	}
+	var cands []ofCand
+	for _, a := range accounts {
+		if !strings.EqualFold(a.Type, "CREDIT") && !it.BankEnabled {
+			continue // cards only: the account is the user's choice
+		}
+		txs, err := s.of.Transactions(ctx, a.ID, since(a))
 		if err != nil {
-			return pi.Status, nil, err
+			return nil, err
 		}
 		for _, t := range txs {
 			cands = append(cands, s.ofCandidate(a, t, it.ImportFrom, household))
 		}
 	}
 	ofPairCreditPix(cands)
-	rows, err = s.decide(cands)
-	return pi.Status, rows, err
+	return cands, nil
 }
 
 // ofCand is a Pluggy transaction mapped to the app.

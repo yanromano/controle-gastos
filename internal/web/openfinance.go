@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"controle-gastos/internal/app"
+	"controle-gastos/internal/finance"
 )
 
 // ofSyncTimeout bounds a sync started from the screen. It runs detached from
@@ -158,6 +159,36 @@ func (s *Server) reviewOpenFinance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data["OFPreview"] = p
+	s.render(w, r, "profile", data)
+}
+
+// leftOutOpenFinance shows what the import rules kept out of a month: where
+// the money of a month that spent more than it earned came from.
+func (s *Server) leftOutOpenFinance(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || !svcOf(r).OpenFinanceEnabled() {
+		http.NotFound(w, r)
+		return
+	}
+	m := finance.MonthOf(svcOf(r).Today())
+	if v := r.URL.Query().Get("mes"); v != "" {
+		if m, err = finance.ParseMonth(v); err != nil {
+			badRequest(w, "mês inválido")
+			return
+		}
+	}
+	p, err := svcOf(r).OpenFinanceLeftOut(id, m)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	data, err := s.profileData(r, tabBanks)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	data["OFPreview"], data["OFLeftOut"] = p, true
+	data["OFMonth"], data["OFPrev"], data["OFNext"] = m, m.Add(-1), m.Add(1)
 	s.render(w, r, "profile", data)
 }
 

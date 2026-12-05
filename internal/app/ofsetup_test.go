@@ -366,3 +366,51 @@ func TestReimportOpenFinanceStaysInItsWallet(t *testing.T) {
 		t.Fatalf("wallet B was touched: %+v -> %+v, seen %v -> %v, items %+v", before, after, seenBefore, seenAfter, itemsB)
 	}
 }
+
+// What the rules keep out of a month is listed with the reason, so a month
+// that spent more than it earned can be explained.
+func TestOpenFinanceLeftOut(t *testing.T) {
+	s := newSvc(t)
+	f := newFakeOF()
+	s.SetOpenFinance(f)
+	f.addItem(s, "item-00000001")
+	f.accounts["item-00000001"] = []OFAccount{{ID: "acc-bank", Type: "BANK", Currency: "BRL", Name: "Conta"}, {ID: "acc-card", Type: "CREDIT", Currency: "BRL"}}
+	resgate := ofTx("r1", "2026-10-05", "CREDIT", 3000, "Resgate RDB")
+	resgate.Category = "Investments"
+	f.txs["acc-bank"] = []OFTransaction{
+		resgate,
+		ofTx("in1", "2026-10-08", "CREDIT", 750, "Transferência Recebida|Cliente Exemplo"),
+		ofTx("bill", "2026-10-10", "DEBIT", -2500, "Pagamento de fatura"),
+		ofTx("top", "2026-09-30", "CREDIT", 500, "Valor adicionado na conta por cartão de crédito"),
+		ofTx("out", "2026-10-01", "DEBIT", -500, "Transferência enviada|Fulano de Tal"),
+	}
+	f.txs["acc-card"] = []OFTransaction{ofTx("c1", "2026-10-12", "DEBIT", 59.9, "Livraria"), ofTx("cpix", "2026-09-30", "DEBIT", 520, "Pagamento de pix")}
+	it, err := s.LinkOpenFinance("item-00000001", d("2026-09-01"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetOpenFinanceBank(it.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SyncOpenFinance(); err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.OpenFinanceLeftOut(it.ID, finance.MonthOf(d("2026-10-01")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// October: the redemption, the bill, and the Pix leaving the account
+	// (paid by the card the day before, in September)
+	got := map[string]string{}
+	for _, r := range p.Rows {
+		got[r.Description] = r.Note
+	}
+	if p.Skipped != 3 || p.IncomeTotal != 300000 || p.NewTotal != 300000 || got["Resgate RDB"] == "" || got["Pagamento de fatura"] == "" ||
+		!strings.Contains(got["Transferência enviada|Fulano de Tal"], "Pix no crédito") {
+		t.Fatalf("october: %+v %v", p, got)
+	}
+	// the whole history adds the September top-up
+	if p, err = s.OpenFinanceLeftOut(it.ID, 0); err != nil || p.Skipped != 4 || p.IncomeTotal != 350000 {
+		t.Fatalf("all: %+v %v", p, err)
+	}
+}

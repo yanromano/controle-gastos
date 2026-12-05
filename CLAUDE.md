@@ -126,7 +126,9 @@ bank account, linked to its balance (`ofEnsureCash`). After a bulk import (first
 charge, money arriving on the account, Pix leaving it) and only the card's counts (`ofPairCreditPix`); a carried
 bill ("Saldo em atraso") is not a purchase; a utility category on a transfer to a person is ignored; a parcel
 already in the bank's description is not written twice. `ReimportOpenFinance` (`reimport_open_finance`, "Reimportar
-tudo") deletes the wallet's imported transactions and seen marks and syncs from scratch.
+tudo") deletes the wallet's imported transactions and seen marks and syncs from scratch. `OpenFinanceLeftOut`
+(`list_open_finance_left_out`, "O que ficou de fora" at `/perfil/open-finance/{id}/fora?mes=`) re-reads a month from
+the bank and lists the rows the rules keep out, with the reason: it explains a month that spent more than it earned.
 
 Binance (`internal/app/binance.go`, client in `binance_client.go`) is read-only crypto balances, per wallet, no admin
 gate: the wallet saves one API key (`binance_accounts`, secret sealed with `APP_DATA_KEY`), refused unless Binance's

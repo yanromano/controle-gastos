@@ -177,6 +177,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /config/open-finance/reimportar", s.reimportOpenFinance)
 	mux.HandleFunc("POST /config/open-finance/{id}/remover", s.unlinkOpenFinance)
 	mux.HandleFunc("GET /perfil/open-finance/{id}/revisar", s.reviewOpenFinance)
+	mux.HandleFunc("GET /perfil/open-finance/{id}/fora", s.leftOutOpenFinance)
 	mux.HandleFunc("POST /config/open-finance/{id}/importar", s.importOpenFinance)
 	mux.HandleFunc("POST /config/open-finance/{id}/conta", s.setOpenFinanceBank)
 	mux.HandleFunc("GET /investimentos", s.investmentsPage)

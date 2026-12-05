@@ -94,6 +94,14 @@ func TestOpenFinanceTools(t *testing.T) {
 	}
 	call(t, cs, "link_cash_account_open_finance", map[string]any{"id": acc.ID, "sources": []string{"nope"}}, nil, true)
 
+	// the card payment stayed out of the lançamentos, and is listed with why
+	var lo ofLeftOutOut
+	call(t, cs, "list_open_finance_left_out", map[string]any{"id": it.ID, "month": "2026-11"}, &lo, false)
+	if lo.Count != 1 || lo.ExpenseTotal.Cents != 90000 || lo.Rows[0].Note == "" || lo.Rows[0].Status != "não entra" {
+		t.Fatalf("left out: %+v", lo)
+	}
+	call(t, cs, "list_open_finance_left_out", map[string]any{"id": it.ID, "month": "11/2026"}, nil, true)
+
 	// nothing repeats monthly in two days of history
 	var sug suggestOut
 	call(t, cs, "suggest_recurrences", nil, &sug, false)
