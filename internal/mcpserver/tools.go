@@ -89,6 +89,10 @@ func (t *tools) register(s *mcp.Server) {
 		t.addTransactions)
 	addTool(s, &mcp.Tool{Name: "sync_open_finance", Annotations: idempotent,
 		Description: "Busca agora as transações novas dos bancos conectados pelo Open Finance e as lança (source openfinance; categoria pela memória/histórico, senão Outros). Não repete o que já entrou nem o que já estava lançado (mesmo valor e até 3 dias, ou a mesma parcela); pagamentos de recorrências previstas confirmam a ocorrência; inclui as compras da fatura aberta (pendentes no cartão); ignora pendentes da conta, o pagamento da fatura pela conta e transferências entre contas próprias. O app também sincroniza sozinho a cada 3 horas."}, t.syncOpenFinance)
+	addTool(s, &mcp.Tool{Name: "reimport_open_finance", Annotations: destructive,
+		Description: "Apaga TUDO o que o Open Finance importou e lê de novo o histórico inteiro dos bancos, como numa primeira sincronização: para a carteira cuja importação veio antes da configuração (sem cartão cadastrado, regras ensinadas depois). O que foi lançado à mão fica; correções feitas em lançamentos importados se perdem, menos as categorias ensinadas (remember_category), que valem de novo. Só com o ok explícito do usuário."}, t.reimportOpenFinance)
+	addTool(s, &mcp.Tool{Name: "suggest_recurrences", Annotations: write,
+		Description: "Lê os últimos 6 meses e sugere como recorrência o que aparece cerca de uma vez por mês com valor parecido (assinaturas, aluguel, salário). As sugestões ficam pendentes (list_recurrences, pending=true) até accept_recurrence ou dismiss_recurrence; o que já tem recorrência ou já foi descartado não volta. Roda sozinho quando o Open Finance traz um histórico."}, t.suggestRecurrences)
 	addTool(s, &mcp.Tool{Name: "import_open_finance", Annotations: write,
 		Description: "Importa agora uma conexão do Open Finance (o que preview_open_finance mostra como novo e confirma recorrência), menos as linhas em exclude, que o usuário desconsiderou e nunca entram. Só com o ok do usuário."}, t.importOpenFinance)
 	addTool(s, &mcp.Tool{Name: "set_open_finance_household", Annotations: idempotent,
@@ -1178,7 +1182,7 @@ func (t *tools) acceptRecurrence(ctx context.Context, _ *mcp.CallToolRequest, in
 	if err != nil {
 		return nil, msgOut{}, toolErr(err)
 	}
-	return nil, msgOut{Message: r.Description + " adicionado aos gastos recorrentes; as parcelas já aparecem como previstas"}, nil
+	return nil, msgOut{Message: r.Description + " adicionado aos recorrentes; as próximas ocorrências já aparecem como previstas"}, nil
 }
 
 func (t *tools) dismissRecurrence(ctx context.Context, _ *mcp.CallToolRequest, in idIn) (*mcp.CallToolResult, msgOut, error) {

@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -57,23 +58,26 @@ func (t *tools) listOpenFinance(ctx context.Context, _ *mcp.CallToolRequest, _ s
 }
 
 type ofSyncItemOut struct {
-	ID           int64  `json:"id"`
-	Bank         string `json:"bank"`
-	Status       string `json:"status"`
-	Imported     int    `json:"imported"`
-	Recurrence   int    `json:"recurrence" jsonschema:"dos importados, quantos confirmaram uma ocorrência prevista de recorrência"`
-	Discarded    int    `json:"discarded,omitempty" jsonschema:"desconsiderados pelo usuário"`
-	Skipped      int    `json:"skipped" jsonschema:"ignorados de propósito: pagamento da fatura pela conta, transferências entre contas próprias, estornos e pagamentos do cartão"`
-	Duplicates   int    `json:"duplicates" jsonschema:"já estavam no app (lançados à mão ou por fatura)"`
-	Error        string `json:"error,omitempty"`
-	IOFRefunded  int    `json:"iof_refunded,omitempty" jsonschema:"IOFs apagados porque o cartão os estornou depois (benefício)"`
-	BalanceError string `json:"balance_error,omitempty" jsonschema:"os saldos das contas e investimentos não foram lidos (as transações entraram)"`
+	ID           int64    `json:"id"`
+	Bank         string   `json:"bank"`
+	Status       string   `json:"status"`
+	Imported     int      `json:"imported"`
+	Recurrence   int      `json:"recurrence" jsonschema:"dos importados, quantos confirmaram uma ocorrência prevista de recorrência"`
+	Discarded    int      `json:"discarded,omitempty" jsonschema:"desconsiderados pelo usuário"`
+	Skipped      int      `json:"skipped" jsonschema:"ignorados de propósito: pagamento da fatura pela conta, transferências entre contas próprias, estornos e pagamentos do cartão"`
+	Duplicates   int      `json:"duplicates" jsonschema:"já estavam no app (lançados à mão ou por fatura)"`
+	Error        string   `json:"error,omitempty"`
+	IOFRefunded  int      `json:"iof_refunded,omitempty" jsonschema:"IOFs apagados porque o cartão os estornou depois (benefício)"`
+	BalanceError string   `json:"balance_error,omitempty" jsonschema:"os saldos das contas e investimentos não foram lidos (as transações entraram)"`
+	CardCreated  string   `json:"card_created,omitempty" jsonschema:"cartão que esta sincronização cadastrou sozinha, com o fechamento e o vencimento que o banco informou (carteira sem cartão): peça ao usuário para conferir os dias em list_cards"`
+	CashLinked   []string `json:"cash_linked,omitempty" jsonschema:"contas do caixa criadas e ligadas ao saldo do banco (carteira sem caixa informado)"`
 }
 
 type ofSyncOut struct {
 	Imported    int             `json:"imported"`
 	Items       []ofSyncItemOut `json:"items"`
 	CashUpdated bool            `json:"cash_updated" jsonschema:"contas do caixa ligadas ao Open Finance receberam saldo novo"`
+	Suggested   int             `json:"suggested_recurrences,omitempty" jsonschema:"recorrências sugeridas a partir do histórico importado (list_recurrences, pending=true): mostre ao usuário e use accept_recurrence ou dismiss_recurrence"`
 }
 
 func (t *tools) syncOpenFinance(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, ofSyncOut, error) {
@@ -82,7 +86,7 @@ func (t *tools) syncOpenFinance(ctx context.Context, _ *mcp.CallToolRequest, _ s
 	if err != nil {
 		return nil, out, toolErr(err)
 	}
-	out.Imported, out.CashUpdated = res.Imported, res.CashUpdated
+	out.Imported, out.CashUpdated, out.Suggested = res.Imported, res.CashUpdated, res.Suggested
 	for _, it := range res.Items {
 		out.Items = append(out.Items, syncItemOut(it))
 	}
@@ -91,7 +95,44 @@ func (t *tools) syncOpenFinance(ctx context.Context, _ *mcp.CallToolRequest, _ s
 
 func syncItemOut(it app.OFItemSync) ofSyncItemOut {
 	return ofSyncItemOut{ID: it.ID, Bank: it.Connector, Status: it.Status, Imported: it.Imported, Recurrence: it.Recurrence,
-		Discarded: it.Discarded, Skipped: it.Skipped, Duplicates: it.Duplicates, Error: it.Error, BalanceError: it.BalanceError, IOFRefunded: it.IOFRefunded}
+		Discarded: it.Discarded, Skipped: it.Skipped, Duplicates: it.Duplicates, Error: it.Error, BalanceError: it.BalanceError, IOFRefunded: it.IOFRefunded,
+		CardCreated: it.CardCreated, CashLinked: it.CashLinked}
+}
+
+type ofReimportOut struct {
+	Deleted int `json:"deleted" jsonschema:"lançamentos importados que foram apagados antes de ler tudo de novo"`
+	ofSyncOut
+}
+
+func (t *tools) reimportOpenFinance(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, ofReimportOut, error) {
+	out := ofReimportOut{ofSyncOut: ofSyncOut{Items: []ofSyncItemOut{}}}
+	deleted, res, err := t.svcFor(ctx).ReimportOpenFinance()
+	out.Deleted = deleted
+	if err != nil {
+		return nil, out, toolErr(err)
+	}
+	out.Imported, out.CashUpdated, out.Suggested = res.Imported, res.CashUpdated, res.Suggested
+	for _, it := range res.Items {
+		out.Items = append(out.Items, syncItemOut(it))
+	}
+	return nil, out, nil
+}
+
+type suggestOut struct {
+	Suggested int    `json:"suggested"`
+	Message   string `json:"message"`
+}
+
+func (t *tools) suggestRecurrences(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, suggestOut, error) {
+	n, err := t.svcFor(ctx).SuggestRecurrences()
+	if err != nil {
+		return nil, suggestOut{}, toolErr(err)
+	}
+	msg := "nenhuma recorrência nova encontrada no histórico"
+	if n > 0 {
+		msg = fmt.Sprintf("%d recorrência(s) sugerida(s): veja em list_recurrences (pending=true), mostre ao usuário e use accept_recurrence ou dismiss_recurrence", n)
+	}
+	return nil, suggestOut{Suggested: n, Message: msg}, nil
 }
 
 type ofIDIn struct {

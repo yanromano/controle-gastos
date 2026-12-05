@@ -917,7 +917,26 @@ func (s *Server) acceptRecurrence(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	http.Redirect(w, r, "/recorrentes?tipo="+string(rec.Kind)+"&msg="+url.QueryEscape(rec.Description+" adicionado aos gastos recorrentes — as parcelas já aparecem como previstas"), http.StatusSeeOther)
+	http.Redirect(w, r, "/recorrentes?tipo="+string(rec.Kind)+"&msg="+url.QueryEscape(rec.Description+" adicionado aos recorrentes — as próximas ocorrências já aparecem como previstas"), http.StatusSeeOther)
+}
+
+// suggestRecurrences proposes recurrences from what the history shows every
+// month; they wait on this page for the person to add or dismiss.
+func (s *Server) suggestRecurrences(w http.ResponseWriter, r *http.Request) {
+	n, err := svcOf(r).SuggestRecurrences()
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	msg := "Nada novo que se repita todo mês no histórico"
+	if n > 0 {
+		msg = fmt.Sprintf("%d sugestão(ões) a partir do histórico: adicione ou descarte cada uma", n)
+	}
+	kind := r.FormValue("tipo")
+	if kind != string(finance.Income) {
+		kind = string(finance.Expense)
+	}
+	http.Redirect(w, r, "/recorrentes?tipo="+kind+"&msg="+url.QueryEscape(msg), http.StatusSeeOther)
 }
 
 func (s *Server) dismissRecurrence(w http.ResponseWriter, r *http.Request) {

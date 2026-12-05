@@ -278,3 +278,69 @@ func (s *Store) SaveOpenFinanceCredentials(clientID string, secretEnc []byte) er
 func (s *Store) DeleteOpenFinanceCredentials() error {
 	return s.exec(`DELETE FROM open_finance_credentials`)
 }
+
+// OrphanCredit is an imported card purchase that sits on no card.
+type OrphanCredit struct {
+	ID   int64
+	Date time.Time
+}
+
+// OrphanCreditPurchases lists the credit purchases from source that are on no
+// card (they were imported before a card existed). Whole-fatura totals
+// (category billCategory) are left out: they are bills, not purchases.
+func (s *Store) OrphanCreditPurchases(source, billCategory string) ([]OrphanCredit, error) {
+	rows, err := s.query(`SELECT t.id, t.date FROM transactions t JOIN categories c ON c.id = t.category_id
+		WHERE t.source = $1 AND t.kind = 'expense' AND t.payment_method = 'credito' AND t.card_id IS NULL
+		AND lower(c.name) <> lower($2) ORDER BY t.date, t.id`, source, billCategory)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []OrphanCredit
+	for rows.Next() {
+		var o OrphanCredit
+		if err := rows.Scan(&o.ID, &o.Date); err != nil {
+			return nil, err
+		}
+		out = append(out, o)
+	}
+	return out, rows.Err()
+}
+
+// TxCharge puts a transaction on a card statement.
+type TxCharge struct {
+	ID        int64
+	Statement string // "2026-11"
+	CashDate  time.Time
+}
+
+// ChargeTransactions puts purchases that are on no card on cardID, all or
+// nothing.
+func (s *Store) ChargeTransactions(cardID int64, rows []TxCharge) error {
+	return s.InTx(func(s *Store) error {
+		for _, r := range rows {
+			if err := s.exec(`UPDATE transactions SET card_id = $2, statement_month = $3, cash_date = $4 WHERE id = $1 AND card_id IS NULL`,
+				r.ID, cardID, r.Statement, r.CashDate); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// ResetOpenFinanceImport deletes every transaction imported from source and
+// forgets what the syncs handled, so the next sync reads the whole history
+// again. It returns how many transactions were deleted.
+func (s *Store) ResetOpenFinanceImport(source string) (int, error) {
+	var n int
+	err := s.InTx(func(s *Store) error {
+		if err := s.exec(`DELETE FROM open_finance_seen`); err != nil {
+			return err
+		}
+		if err := s.queryRow(`WITH d AS (DELETE FROM transactions WHERE source = $1 RETURNING 1) SELECT count(*) FROM d`, source).Scan(&n); err != nil {
+			return err
+		}
+		return s.exec(`UPDATE open_finance_items SET synced_at = NULL, retry_from = NULL`)
+	})
+	return n, err
+}

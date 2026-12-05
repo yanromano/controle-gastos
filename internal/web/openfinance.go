@@ -100,7 +100,43 @@ func importSummary(res app.OFItemSync) string {
 	if res.Discarded > 0 {
 		msg += fmt.Sprintf("; %d desconsiderado(s)", res.Discarded)
 	}
-	return msg + iofSummary(res.IOFRefunded)
+	return msg + iofSummary(res.IOFRefunded) + setupSummary(res)
+}
+
+// setupSummary tells what the sync set up by itself for a wallet that had
+// nothing: the bank's card and the cash following the bank's balance.
+func setupSummary(res app.OFItemSync) string {
+	msg := ""
+	if res.CardCreated != "" {
+		msg += ". Cartão " + res.CardCreated + " cadastrado com o fechamento e o vencimento que o banco informou: confira em Gastos → Cartões"
+	}
+	if len(res.CashLinked) > 0 {
+		msg += ". O caixa agora acompanha o saldo de " + strings.Join(res.CashLinked, ", ")
+	}
+	return msg
+}
+
+// reimportOpenFinance throws the imported transactions away and reads the
+// banks' history again.
+func (s *Server) reimportOpenFinance(w http.ResponseWriter, r *http.Request) {
+	svc, cancel := svcOf(r).Detached(ofSyncTimeout)
+	defer cancel()
+	deleted, res, err := svc.ReimportOpenFinance()
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	msg := fmt.Sprintf("Reimportado: %d lançamento(s) apagado(s)", deleted) + syncSummary(res.Imported)
+	for _, it := range res.Items {
+		msg += setupSummary(it)
+		if it.Error != "" {
+			msg += ". " + it.Connector + ": " + it.Error
+		}
+	}
+	if res.Suggested > 0 {
+		msg += fmt.Sprintf(". %d recorrência(s) sugerida(s) em Recorrentes", res.Suggested)
+	}
+	profileDone(w, r, tabBanks, msg)
 }
 
 // reviewOpenFinance shows what importing a connection would do, before
@@ -157,9 +193,13 @@ func (s *Server) syncOpenFinance(w http.ResponseWriter, r *http.Request) {
 	}
 	msg += iofSummary(iof)
 	for _, it := range res.Items {
+		msg += setupSummary(it)
 		if it.Error != "" {
 			msg += ". " + it.Connector + ": " + it.Error
 		}
+	}
+	if res.Suggested > 0 {
+		msg += fmt.Sprintf(". %d recorrência(s) sugerida(s) em Recorrentes", res.Suggested)
 	}
 	profileDone(w, r, tabBanks, msg)
 }

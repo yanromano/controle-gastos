@@ -382,7 +382,15 @@
       <li>Conta fixa ou receita já lançada no mês (luz, gás, condomínio, salário…) não se repete, mesmo com valor diferente.</li>
       <li>O que já está no app não se repete. Para tirar algo, apague o lançamento: ele não volta.</li>
       <li>Categoria errada? Troque: o app passa a usar a sua escolha para o estabelecimento.</li>
+      <li>Na primeira importação o app se prepara sozinho: cadastra o cartão com o fechamento e o vencimento que o banco informa, faz o caixa acompanhar o saldo da conta e sugere em Recorrentes o que se repete todo mês.</li>
+      <li>Pix pago com o cartão de crédito conta uma vez só, pelo cartão (o dinheiro que passa pela conta não é receita nem gasto).</li>
     </ul>
+    {{if .OFItems}}
+    <form method="post" action="/config/open-finance/reimportar" class="of-reimport" data-confirm="Apagar tudo o que o Open Finance importou e ler o histórico dos bancos de novo? O que você lançou à mão fica; correções feitas em lançamentos importados se perdem (as categorias ensinadas valem de novo).">
+      <p class="hint">Conectou o banco antes de configurar o app (sem cartão, tudo em Outros)? Reimportar apaga o que veio do Open Finance e lê o histórico de novo, com as regras de hoje.</p>
+      <button class="btn ghost small danger">Reimportar tudo</button>
+    </form>
+    {{end}}
   </details>
 </div>
 {{end}}

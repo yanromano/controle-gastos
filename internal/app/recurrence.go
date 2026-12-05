@@ -268,9 +268,13 @@ func (s *Service) UnskipOccurrence(id int64, m finance.Month) (finance.Recurrenc
 }
 
 // Suggestion is a recurrence the app proposed (the installments of a new
-// loan), with what the user needs to decide whether to add it.
+// loan, or what the bank's history shows every month), with what the user
+// needs to decide whether to add it.
 type Suggestion struct {
-	Rec          finance.Recurrence
+	Rec finance.Recurrence
+	// Detected: proposed from the history (SuggestRecurrences), not a loan's
+	// installments: no end, one value.
+	Detected     bool
 	DebtName     string
 	From, To     finance.Month
 	First, Last  int64 // first and last installment
@@ -289,7 +293,7 @@ func (s *Service) Suggestions() ([]Suggestion, error) {
 		if !r.Pending {
 			continue
 		}
-		sg := Suggestion{Rec: r, From: r.Start, First: r.Amount, Last: r.Amount}
+		sg := Suggestion{Rec: r, From: r.Start, First: r.Amount, Last: r.Amount, Detected: r.DebtID == 0}
 		sg.To, _ = r.LastMonth()
 		probe := r
 		probe.Active, probe.Pending = true, false
@@ -335,11 +339,17 @@ func (s *Service) AcceptRecurrence(id int64) (finance.Recurrence, error) {
 	return r, s.st.AcceptRecurrence(id)
 }
 
-// DismissRecurrence discards a suggested recurrence.
+// DismissRecurrence discards a suggested recurrence. One proposed from the
+// history is remembered, so the same merchant is not suggested again.
 func (s *Service) DismissRecurrence(id int64) (finance.Recurrence, error) {
 	r, err := s.pending(id)
 	if err != nil {
 		return r, err
+	}
+	if r.DebtID == 0 {
+		if err := s.rememberDismissed(r.Description); err != nil {
+			return r, err
+		}
 	}
 	return r, s.st.DeleteRecurrence(id)
 }

@@ -7,18 +7,23 @@
 
 {{with .Suggestions}}
 <section class="card suggestions" id="sugestoes" aria-labelledby="sug-title">
-  <div class="card-head"><h2 id="sug-title">Novas parcelas para adicionar</h2></div>
-  <p class="hint">Um financiamento novo gerou estas parcelas. Elas só entram na previsão de caixa depois que você adicionar.</p>
+  <div class="card-head"><h2 id="sug-title">Sugestões para adicionar</h2></div>
+  <p class="hint">O app encontrou isto no seu histórico (o que se repete todo mês) ou num financiamento novo. Só entra na previsão de caixa depois que você adicionar; o valor e o dia podem ser ajustados depois.</p>
   {{range .}}
   <div class="suggestion">
     <div class="sug-body">
       <strong>{{.Rec.Description}}</strong>
+      {{if .Detected}}
+      <span class="muted">{{if eq (print .Rec.Kind) "income"}}receita{{else}}gasto{{end}} · {{.Rec.Category}} · todo dia {{.Rec.Day}} · a partir de {{.From.Label}}</span>
+      <span>{{brl .Rec.Amount}} por mês (o último valor no histórico)</span>
+      {{else}}
       <span class="muted">{{.Rec.Category}} · todo dia {{.Rec.Day}} · {{.Installments}} parcelas de {{.From.Label}} a {{.To.Label}}</span>
       <span>{{if eq .First .Last}}{{brl .First}} por mês{{else}}de {{brl .First}} até {{brl .Last}} (pela tabela do financiamento){{end}} · total {{brl .Total}}</span>
+      {{end}}
     </div>
     <div class="sug-actions">
       <form method="post" action="/recorrentes/{{.Rec.ID}}/aceitar"><button class="btn primary">Adicionar</button></form>
-      <form method="post" action="/recorrentes/{{.Rec.ID}}/descartar" data-confirm="Descartar a sugestão? As parcelas de {{.Rec.Description}} não serão previstas; você pode lançar os pagamentos manualmente."><button class="btn ghost">Descartar</button></form>
+      <form method="post" action="/recorrentes/{{.Rec.ID}}/descartar" data-confirm="Descartar a sugestão? {{.Rec.Description}} não será previsto; você pode lançar os pagamentos manualmente."><button class="btn ghost">Descartar</button></form>
     </div>
   </div>
   {{end}}
@@ -46,7 +51,8 @@
 <section class="{{if .Editing}}two-col wide-left{{end}}">
   <article class="card">
     <div class="card-head"><h2>{{if .IsIncome}}Receitas fixas{{else}}Gastos fixos{{end}}</h2>
-      <button type="button" class="btn small" popovertarget="quick-add" data-kind="{{.Kind}}" data-repeat>+ Nova</button></div>
+      <span class="actions"><form method="post" action="/recorrentes/sugerir"><input type="hidden" name="tipo" value="{{.Kind}}"><button class="btn ghost small" title="Procura no histórico o que se repete todo mês">Sugerir pelo histórico</button></form>
+      <button type="button" class="btn small" popovertarget="quick-add" data-kind="{{.Kind}}" data-repeat>+ Nova</button></span></div>
     {{if .Rows}}
     <div class="table-scroll">
     <table class="grid">

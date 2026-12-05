@@ -130,6 +130,14 @@ func (s *Service) SaveCard(in CardIn) (int64, error) {
 			return id, err
 		}
 	}
+	// the wallet's first card takes the purchases the bank sent before it
+	// existed (Open Finance connected first): they could only be on this one
+	if in.ID == 0 && len(cards) == 0 {
+		c.ID = id
+		if _, err := s.chargeOrphans(c); err != nil {
+			return id, err
+		}
+	}
 	return id, nil
 }
 

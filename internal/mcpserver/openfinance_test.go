@@ -71,11 +71,17 @@ func TestOpenFinanceTools(t *testing.T) {
 		t.Fatalf("list: %+v", list)
 	}
 
-	// a cash account follows the balances read by the sync
-	var acc idOut
-	call(t, cs, "save_cash_account", map[string]any{"name": "Inter", "cdi_pct": 100}, &acc, false)
+	// the first sync already made the cash follow the bank account (a wallet
+	// with no cash); the person adds the CDB to that account
 	var cash cashAccountsOut
 	call(t, cs, "list_cash_accounts", nil, &cash, false)
+	if len(cash.Accounts) != 1 || cash.Accounts[0].Name != "Conta Inter" || cash.Accounts[0].Balance.Cents != 25_000 || len(cash.Accounts[0].OFSources) != 1 {
+		t.Fatalf("cash linked by the sync: %+v", cash.Accounts)
+	}
+	if len(imp.CashLinked) != 1 || imp.CashLinked[0] != "Conta Inter" {
+		t.Fatalf("import told what it set up: %+v", imp)
+	}
+	acc := idOut{ID: cash.Accounts[0].ID}
 	if len(cash.OFBalances) != 2 || cash.OFBalances[1].ID != "inv" || cash.OFBalances[1].Kind != "investment" || cash.OFBalances[1].Balance.Cents != 1_000_000 || cash.OFBalances[1].Bank != "Inter" {
 		t.Fatalf("balances: %+v", cash.OFBalances)
 	}
@@ -87,6 +93,19 @@ func TestOpenFinanceTools(t *testing.T) {
 		t.Fatalf("linked: %+v", a)
 	}
 	call(t, cs, "link_cash_account_open_finance", map[string]any{"id": acc.ID, "sources": []string{"nope"}}, nil, true)
+
+	// nothing repeats monthly in two days of history
+	var sug suggestOut
+	call(t, cs, "suggest_recurrences", nil, &sug, false)
+	if sug.Suggested != 0 || sug.Message == "" {
+		t.Fatalf("suggest: %+v", sug)
+	}
+	// starting over: the import is deleted and read again
+	var re ofReimportOut
+	call(t, cs, "reimport_open_finance", nil, &re, false)
+	if re.Deleted != 1 || re.Imported != 1 || len(re.Items) != 1 {
+		t.Fatalf("reimport: %+v", re)
+	}
 }
 
 func TestBudgetTools(t *testing.T) {

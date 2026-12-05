@@ -54,6 +54,15 @@ type OFAccount struct {
 	Subtype  string  `json:"subtype"` // CHECKING_ACCOUNT | SAVINGS_ACCOUNT | CREDIT_CARD
 	Number   string  `json:"number"`
 	Balance  float64 `json:"balance"`
+	// CreditData comes with credit cards: when the bill closes and is due.
+	CreditData *OFCreditData `json:"creditData"`
+}
+
+// OFCreditData is what Pluggy tells about a credit card account.
+type OFCreditData struct {
+	BalanceCloseDate string  `json:"balanceCloseDate"` // ISO 8601; "" = unknown
+	BalanceDueDate   string  `json:"balanceDueDate"`
+	CreditLimit      float64 `json:"creditLimit"`
 }
 
 type OFInvestment struct {

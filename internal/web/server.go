@@ -145,6 +145,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /recorrentes", s.saveRecurrence)
 	mux.HandleFunc("POST /recorrentes/{id}", s.saveRecurrence)
 	mux.HandleFunc("POST /recorrentes/{id}/excluir", s.deleteRecurrence)
+	mux.HandleFunc("POST /recorrentes/sugerir", s.suggestRecurrences)
 	mux.HandleFunc("POST /recorrentes/{id}/aceitar", s.acceptRecurrence)
 	mux.HandleFunc("POST /recorrentes/{id}/descartar", s.dismissRecurrence)
 
@@ -173,6 +174,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /config/pluggy/remover", s.deletePluggyAccount)
 	mux.HandleFunc("POST /config/open-finance", s.linkOpenFinance)
 	mux.HandleFunc("POST /config/open-finance/sincronizar", s.syncOpenFinance)
+	mux.HandleFunc("POST /config/open-finance/reimportar", s.reimportOpenFinance)
 	mux.HandleFunc("POST /config/open-finance/{id}/remover", s.unlinkOpenFinance)
 	mux.HandleFunc("GET /perfil/open-finance/{id}/revisar", s.reviewOpenFinance)
 	mux.HandleFunc("POST /config/open-finance/{id}/importar", s.importOpenFinance)

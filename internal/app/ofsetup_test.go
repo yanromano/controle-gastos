@@ -1,0 +1,368 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"controle-gastos/internal/db/dbtest"
+	"controle-gastos/internal/finance"
+)
+
+// coldStartBank is a bank as a new wallet meets it: a card that tells its
+// closing and due dates, an account with a balance, and six months of history.
+func coldStartBank(s *Service) *fakeOF {
+	f := newFakeOF()
+	s.SetOpenFinance(f)
+	f.addItem(s, "item-00000001")
+	f.accounts["item-00000001"] = []OFAccount{
+		{ID: "acc-bank", Type: "BANK", Currency: "BRL", Name: "Nu Pagamentos S.A. - Instituição de Pagamento 123-4", Balance: 10000},
+		{ID: "acc-card", Type: "CREDIT", Currency: "BRL", Name: "Nubank Platinum",
+			CreditData: &OFCreditData{BalanceCloseDate: "2026-11-03T00:00:00.000Z", BalanceDueDate: "2026-11-10T00:00:00.000Z", CreditLimit: 8000}},
+	}
+	var card, bank []OFTransaction
+	for i, m := range []string{"06", "07", "08", "09", "10", "11"} {
+		// a subscription billed in dollars: the value moves a little
+		card = append(card, ofTx("sub"+m, "2026-"+m+"-04", "DEBIT", 1050+float64(i)*5, "Streamflix* Assinatura"))
+		// the supermarket, several times a month: not a bill
+		for w, day := range []string{"02", "09", "16"} {
+			if m == "11" && day == "16" {
+				continue
+			}
+			card = append(card, ofTx(fmt.Sprint("mkt", m, w), "2026-"+m+"-"+day, "DEBIT", 80+float64(w), "Supermercado Central"))
+		}
+		// rent paid by Pix to a person the bank reads as the electricity bill
+		rent := ofTx("rent"+m, "2026-"+m+"-08", "DEBIT", -1300, "Transferência enviada pelo Pix|Mariana Souza da Luz")
+		rent.Category = "Electricity"
+		rent.PaymentData = &OFPaymentData{PaymentMethod: "PIX"}
+		bank = append(bank, rent)
+		bank = append(bank, ofTx("pay"+m, "2026-"+m+"-05", "CREDIT", 5000, "Transferência Recebida|ACME TECNOLOGIA LTDA"))
+	}
+	parcel := ofTx("parc", "2026-11-11", "DEBIT", 70, "Otica Modelo 2/10")
+	parcel.CreditCardMetadata = &OFCardMetadata{2, 10, "2026-10-11T10:00:00.000Z"}
+	card = append(card, parcel,
+		ofTx("late", "2026-10-12", "DEBIT", 2500, "Saldo em atraso"),
+		ofTx("fine", "2026-10-12", "DEBIT", 50, "Multa de atraso"),
+		// a Pix paid with the card: the charge here, two lines on the account
+		ofTx("cpix", "2026-09-25", "DEBIT", 1560, "Pagamento de pix"))
+	bank = append(bank,
+		ofTx("top", "2026-09-25", "CREDIT", 1500, "Valor adicionado na conta por cartão de crédito"),
+		ofTx("opix", "2026-09-25", "DEBIT", -1500, "Transferência enviada|Carlos Teixeira Lima"))
+	f.txs["acc-card"], f.txs["acc-bank"] = card, bank
+	return f
+}
+
+func TestOpenFinanceColdStart(t *testing.T) {
+	s := newSvc(t)
+	coldStartBank(s)
+	it, err := s.LinkOpenFinance("item-00000001", d("2026-06-01"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetOpenFinanceBank(it.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	res, err := s.SyncOpenFinance()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sync := res.Items[0]
+
+	// the bank's card, with its days and limit, takes the purchases
+	cards, _ := s.Cards()
+	if len(cards) != 1 || cards[0].Name != "Nubank Platinum" || cards[0].ClosingDay != 3 || cards[0].DueDay != 10 || cards[0].Limit != 800000 || sync.CardCreated != "Nubank Platinum" {
+		t.Fatalf("card: %+v (%q)", cards, sync.CardCreated)
+	}
+	// the cash follows the bank's balance
+	accs, _ := s.st.CashAccounts()
+	snap, _ := s.st.LatestSnapshot()
+	if len(accs) != 1 || accs[0].Name != "Nu Pagamentos S.A." || accs[0].Balance != 1_000_000 || !snap.Set || snap.Amount != 1_000_000 || !res.CashUpdated {
+		t.Fatalf("cash: %+v snapshot %+v updated %v", accs, snap, res.CashUpdated)
+	}
+
+	txs, _ := s.st.Transactions(d("2026-06-01"), d("2027-12-31"))
+	by := map[string]finance.Entry{}
+	for _, e := range txs {
+		by[e.Description] = e
+		if e.Payment == finance.Credit && (e.CardID != cards[0].ID || e.Statement == 0) {
+			t.Fatalf("a card purchase off the card: %+v", e)
+		}
+	}
+	// the parcel is written once; the carried bill is not a purchase, its fine is
+	if _, ok := by["Otica Modelo 2/10"]; !ok {
+		t.Fatalf("parcel description: %v", keys(by))
+	}
+	if _, ok := by["Saldo em atraso"]; ok {
+		t.Fatal("the carried balance came in as a purchase")
+	}
+	if _, ok := by["Multa de atraso"]; !ok {
+		t.Fatal("the fine is a real cost")
+	}
+	// a Pix on credit counts once, on the card, under the receiver's name
+	if e, ok := by["Pix no crédito|Carlos Teixeira Lima"]; !ok || e.Amount != 156000 || e.Payment != finance.Credit {
+		t.Fatalf("pix on credit: %+v in %v", e, keys(by))
+	}
+	for _, e := range txs {
+		if strings.Contains(e.Description, "Valor adicionado") || e.Description == "Transferência enviada|Carlos Teixeira Lima" {
+			t.Fatalf("an account leg of the Pix on credit came in: %+v", e)
+		}
+	}
+	// a transfer to a person is not the electricity bill
+	if e := by["Transferência enviada pelo Pix|Mariana Souza da Luz"]; e.Category == "Luz" || e.ID == 0 {
+		t.Fatalf("rent category: %+v", e)
+	}
+
+	// what repeats every month is suggested; the supermarket is not
+	sugs, err := s.Suggestions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]Suggestion{}
+	for _, sg := range sugs {
+		got[sg.Rec.Description] = sg
+	}
+	if res.Suggested != 3 || len(got) != 3 {
+		t.Fatalf("suggested %d: %v", res.Suggested, keys(got))
+	}
+	sub, rent, pay := got["Streamflix* Assinatura"], got["Mariana Souza da Luz"], got["ACME TECNOLOGIA LTDA"]
+	if sub.Rec.Kind != finance.Expense || sub.Rec.Amount != 107500 || sub.Rec.Day != 4 || sub.Rec.Start.String() != "2026-12" || sub.Rec.CardID != cards[0].ID || !sub.Detected || sub.Rec.Active {
+		t.Fatalf("subscription: %+v", sub.Rec)
+	}
+	if rent.Rec.Kind != finance.Expense || rent.Rec.Amount != 130000 || rent.Rec.Payment != finance.Pix || rent.Rec.Day != 8 {
+		t.Fatalf("rent: %+v", rent.Rec)
+	}
+	if pay.Rec.Kind != finance.Income || pay.Rec.Amount != 500000 || pay.Rec.Day != 5 {
+		t.Fatalf("income: %+v", pay.Rec)
+	}
+
+	// accepted and dismissed ones are not proposed again
+	if _, err := s.AcceptRecurrence(sub.Rec.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DismissRecurrence(rent.Rec.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.SuggestRecurrences(); err != nil || n != 0 {
+		t.Fatalf("again: %d %v", n, err)
+	}
+	// and a second sync changes nothing
+	res, err = s.SyncOpenFinance()
+	if err != nil || res.Imported != 0 || res.Suggested != 0 || res.Items[0].CardCreated != "" || len(res.Items[0].CashLinked) != 0 {
+		t.Fatalf("second sync: %+v %v", res, err)
+	}
+}
+
+func keys[V any](m map[string]V) []string {
+	var out []string
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
+}
+
+// A setup made by hand is never touched: the card, the cash and the bank's
+// own days are the person's.
+func TestOpenFinanceColdStartKeepsSetup(t *testing.T) {
+	s := newSvc(t)
+	coldStartBank(s)
+	if _, err := s.SaveCard(CardIn{Name: "Meu cartão", ClosingDay: 20, DueDay: 27, Active: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetCash(d("2026-11-15"), 123456, "à mão"); err != nil {
+		t.Fatal(err)
+	}
+	it, err := s.LinkOpenFinance("item-00000001", d("2026-06-01"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := s.ImportOpenFinance(it.ID, nil)
+	if err != nil || res.CardCreated != "" || len(res.CashLinked) != 0 {
+		t.Fatalf("import: %+v %v", res, err)
+	}
+	cards, _ := s.Cards()
+	accs, _ := s.st.CashAccounts()
+	snap, _ := s.st.LatestSnapshot()
+	if len(cards) != 1 || cards[0].Name != "Meu cartão" || len(accs) != 0 || snap.Amount != 123456 {
+		t.Fatalf("setup changed: %+v %+v %+v", cards, accs, snap)
+	}
+}
+
+// The wallet's first card takes the purchases imported before it existed.
+func TestFirstCardTakesImportedPurchases(t *testing.T) {
+	s := newSvc(t)
+	f := newFakeOF()
+	s.SetOpenFinance(f)
+	f.addItem(s, "item-00000001")
+	f.accounts["item-00000001"] = []OFAccount{{ID: "acc-card", Type: "CREDIT", Currency: "BRL"}} // no dates: no card
+	f.txs["acc-card"] = []OFTransaction{ofTx("c1", "2026-11-06", "DEBIT", 59.9, "Livraria"), ofTx("c2", "2026-11-02", "DEBIT", 20, "Padaria")}
+	it, err := s.LinkOpenFinance("item-00000001", d("2026-11-01"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res, err := s.ImportOpenFinance(it.ID, nil); err != nil || res.Imported != 2 || res.CardCreated != "" {
+		t.Fatalf("import: %+v %v", res, err)
+	}
+	// by hand, on credit, before any card: stays as it was entered
+	hand, err := s.AddTx(TxIn{Kind: finance.Expense, Date: d("2026-11-05"), Amount: 3000, Category: CategoryRef{Name: "Outros", Create: true}, Description: "à mão", Payment: finance.Credit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	card, err := s.SaveCard(CardIn{Name: "Nubank", ClosingDay: 3, DueDay: 10, Active: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	txs, _ := s.st.Transactions(d("2026-11-01"), d("2026-12-31"))
+	for _, e := range txs {
+		switch e.Description {
+		case "Livraria": // bought after the closing day: December's fatura
+			if e.CardID != card || e.Statement.String() != "2026-12" || !e.CashDate.Equal(d("2026-12-10")) {
+				t.Fatalf("Livraria: %+v", e)
+			}
+		case "Padaria":
+			if e.CardID != card || e.Statement.String() != "2026-11" || !e.CashDate.Equal(d("2026-11-10")) {
+				t.Fatalf("Padaria: %+v", e)
+			}
+		default:
+			if e.ID != hand || e.CardID != 0 {
+				t.Fatalf("by hand: %+v", e)
+			}
+		}
+	}
+	// a second card takes nothing
+	if _, err := s.SaveCard(CardIn{Name: "Outro", ClosingDay: 1, DueDay: 8, Active: true}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReimportOpenFinance(t *testing.T) {
+	s := newSvc(t)
+	f := newFakeOF()
+	s.SetOpenFinance(f)
+	if _, _, err := s.ReimportOpenFinance(); err == nil {
+		t.Fatal("no bank connected")
+	}
+	f.addItem(s, "item-00000001")
+	f.accounts["item-00000001"] = []OFAccount{{ID: "acc-card", Type: "CREDIT", Currency: "BRL"}}
+	parcel := ofTx("c2", "2026-11-08", "DEBIT", 100, "Loja X 2/5")
+	parcel.CreditCardMetadata = &OFCardMetadata{2, 5, "2026-10-08T10:00:00.000Z"}
+	f.txs["acc-card"] = []OFTransaction{ofTx("c1", "2026-11-06", "DEBIT", 59.9, "Livraria"), parcel}
+	it, err := s.LinkOpenFinance("item-00000001", d("2026-11-01"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res, err := s.ImportOpenFinance(it.ID, nil); err != nil || res.Imported != 2 {
+		t.Fatalf("import: %+v %v", res, err)
+	}
+	hand, err := s.AddTx(TxIn{Kind: finance.Expense, Date: d("2026-11-05"), Amount: 3000, Category: CategoryRef{Name: "Outros", Create: true}, Description: "à mão", Payment: finance.Pix})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the person deleted an import (it would never come back) and taught a category
+	txs, _ := s.st.Transactions(d("2026-11-01"), d("2026-12-31"))
+	for _, e := range txs {
+		if e.Description == "Livraria" {
+			if _, err := s.DeleteTx(e.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// the bank is down: nothing is deleted
+	saved := f.items["item-00000001"]
+	delete(f.items, "item-00000001")
+	if _, _, err := s.ReimportOpenFinance(); err == nil {
+		t.Fatal("bank down")
+	}
+	if txs, _ = s.st.Transactions(d("2026-11-01"), d("2026-12-31")); len(txs) != 2 {
+		t.Fatalf("deleted with the bank down: %+v", txs)
+	}
+	f.items["item-00000001"] = saved
+
+	deleted, res, err := s.ReimportOpenFinance()
+	if err != nil || deleted != 1 || res.Imported != 2 {
+		t.Fatalf("reimport: deleted %d %+v %v", deleted, res, err)
+	}
+	txs, _ = s.st.Transactions(d("2026-11-01"), d("2026-12-31"))
+	if len(txs) != 3 {
+		t.Fatalf("after: %+v", txs)
+	}
+	for _, e := range txs {
+		if e.Description == "à mão" && e.ID != hand {
+			t.Fatalf("the hand entry was replaced: %+v", e)
+		}
+	}
+}
+
+func TestOFReadingHelpers(t *testing.T) {
+	for desc, want := range map[string]bool{"Loja X 3/10": true, "FARMACIA DE3/10": true, "Loja X 03/10": true, "Loja X": false, "Loja 13/10": false, "Loja X 3/12": false} {
+		if got := ofHasParcel(desc, 3, 10); got != want {
+			t.Errorf("ofHasParcel(%q) = %v", desc, got)
+		}
+	}
+	person := func(desc, doc string, out bool) bool {
+		tx := OFTransaction{}
+		if doc != "" {
+			p := &OFParty{}
+			p.DocumentNumber = &struct {
+				Type  string `json:"type"`
+				Value string `json:"value"`
+			}{"", doc}
+			tx.PaymentData = &OFPaymentData{Receiver: p, Payer: p}
+		}
+		return ofIsPerson(tx, desc, out)
+	}
+	if !person("Transferência enviada pelo Pix|Mariana Souza da Luz", "", true) ||
+		!person("Pix|ACME LTDA", "123.456.789-09", true) ||
+		person("Transferência enviada pelo Pix|COPEL DISTRIBUICAO S.A.", "", true) ||
+		person("Pix|Fulano de Tal", "12.345.678/0001-90", true) ||
+		person("Compra no débito", "", true) {
+		t.Fatal("ofIsPerson")
+	}
+	if recKey("Transferência enviada pelo Pix") != "" || recKey("Pagamento de pix") != "" ||
+		recKey("Transferência enviada pelo Pix|COPEL DISTRIBUICAO S.A.") != "copel distribuicao s a" ||
+		recKey("Otica Modelo 2/10") != recKey("Otica Modelo 3/10") {
+		t.Fatalf("recKey: %q %q", recKey("Transferência enviada pelo Pix|COPEL DISTRIBUICAO S.A."), recKey("Otica Modelo 2/10"))
+	}
+}
+
+// Starting over is one wallet's business: another wallet's imports, in the
+// same database, are out of its reach.
+func TestReimportOpenFinanceStaysInItsWallet(t *testing.T) {
+	pool := dbtest.Open(t)
+	clock := func() time.Time { return d("2026-11-16") }
+	var svcs []*Service
+	for _, name := range []string{"A", "B"} {
+		id, err := pool.CreateLedger(context.Background(), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := New(pool.Ledger(id), time.UTC).withClock(clock)
+		f := newFakeOF()
+		s.SetOpenFinance(f)
+		item := "item-0000000" + name
+		f.addItem(s, item)
+		f.accounts[item] = []OFAccount{{ID: "card-" + name, Type: "CREDIT", Currency: "BRL"}}
+		f.txs["card-"+name] = []OFTransaction{ofTx("tx-"+name, "2026-11-06", "DEBIT", 59.9, "Livraria "+name)}
+		it, err := s.LinkOpenFinance(item, d("2026-11-01"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res, err := s.ImportOpenFinance(it.ID, nil); err != nil || res.Imported != 1 {
+			t.Fatalf("import %s: %+v %v", name, res, err)
+		}
+		svcs = append(svcs, s)
+	}
+	a, b := svcs[0], svcs[1]
+	before, _ := b.st.Transactions(d("2026-11-01"), d("2026-12-31"))
+	seenBefore, _ := b.st.OpenFinanceSeen([]string{"pluggy:tx-B"})
+	if deleted, res, err := a.ReimportOpenFinance(); err != nil || deleted != 1 || res.Imported != 1 {
+		t.Fatalf("reimport A: %d %+v %v", deleted, res, err)
+	}
+	after, _ := b.st.Transactions(d("2026-11-01"), d("2026-12-31"))
+	seenAfter, _ := b.st.OpenFinanceSeen([]string{"pluggy:tx-B"})
+	itemsB, _ := b.st.OpenFinanceItems()
+	if len(before) != 1 || len(after) != 1 || before[0].ID != after[0].ID || !seenBefore["pluggy:tx-B"] || !seenAfter["pluggy:tx-B"] || len(itemsB) != 1 || itemsB[0].SyncedAt.IsZero() {
+		t.Fatalf("wallet B was touched: %+v -> %+v, seen %v -> %v, items %+v", before, after, seenBefore, seenAfter, itemsB)
+	}
+}

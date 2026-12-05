@@ -348,6 +348,11 @@ type OFItemSync struct {
 	// BalanceError: the balances (cash accounts) could not be read; the
 	// transactions were still imported.
 	BalanceError string
+	// CardCreated: the card this sync registered from the bank's data (first
+	// sync of a wallet without cards); CashLinked: the cash accounts it
+	// created to follow the bank's balances.
+	CardCreated string
+	CashLinked  []string
 }
 
 type OFSync struct {
@@ -355,6 +360,9 @@ type OFSync struct {
 	Imported int
 	// CashUpdated: cash accounts linked to Open Finance got new balances.
 	CashUpdated bool
+	// Suggested: recurrences proposed from the imported history (waiting in
+	// Recorrentes for the person to accept or dismiss).
+	Suggested int
 }
 
 // PreviewOpenFinance fetches a connection's transactions and tells, without
@@ -410,6 +418,9 @@ func (s *Service) ImportOpenFinance(id int64, exclude []string) (OFItemSync, err
 	if _, err := s.applyOFBalances(); err != nil && r.Error == "" {
 		r.Error = ErrMessage(err)
 	}
+	if r.Error == "" && (it.SyncedAt.IsZero() || r.Imported >= ofBulkImport) {
+		s.SuggestRecurrences() // best effort: the import itself is done
+	}
 	if r.Error != "" {
 		return r, invalid("%s", r.Error)
 	}
@@ -426,19 +437,30 @@ func (s *Service) SyncOpenFinance() (OFSync, error) {
 		return OFSync{}, err
 	}
 	var out OFSync
+	bulk := false
 	for _, it := range items {
 		r := s.syncItem(it, nil)
 		out.Items = append(out.Items, r)
 		out.Imported += r.Imported
+		bulk = bulk || (r.Error == "" && (it.SyncedAt.IsZero() || r.Imported >= ofBulkImport))
 	}
 	if out.CashUpdated, err = s.applyOFBalances(); err != nil {
 		return out, err
+	}
+	if bulk {
+		// a history just came in: propose what repeats every month
+		if out.Suggested, err = s.SuggestRecurrences(); err != nil {
+			return out, err
+		}
 	}
 	return out, nil
 }
 
 func (s *Service) syncItem(it db.OpenFinanceItem, exclude map[string]bool) OFItemSync {
 	r := OFItemSync{ID: it.ID, Connector: it.Connector, Status: it.Status}
+	// a wallet without cards gets the bank's card first, so the purchases
+	// below already fall on its faturas
+	r.CardCreated = s.ofEnsureCard(it)
 	status, rows, err := s.ofRows(it)
 	var retry time.Time
 	if err == nil {
@@ -451,6 +473,8 @@ func (s *Service) syncItem(it db.OpenFinanceItem, exclude map[string]bool) OFIte
 		err = s.saveRows(rows, &r)
 		if berr := s.readOFBalances(it); berr != nil {
 			r.BalanceError = berr.Error()
+		} else {
+			r.CashLinked = s.ofEnsureCash(it)
 		}
 		for _, row := range rows {
 			if row.keepTrying && (retry.IsZero() || row.Date.Before(retry)) {
@@ -532,6 +556,7 @@ func (s *Service) ofRows(it db.OpenFinanceItem) (status string, rows []OFRow, er
 			cands = append(cands, s.ofCandidate(a, t, it.ImportFrom, household))
 		}
 	}
+	ofPairCreditPix(cands)
 	rows, err = s.decide(cands)
 	return pi.Status, rows, err
 }
@@ -552,6 +577,11 @@ type ofCand struct {
 	// iofRefund: a card credit giving back an IOF (a card benefit); it
 	// deletes the IOF it refunds, retroactively, once (ofIOFRefundKey).
 	iofRefund bool
+	// person: on the account, the other side is a person (CPF), or looks
+	// like one: a utility category from the bank is then a mistake.
+	person bool
+	// topUp: money the card put on the account to pay a Pix on credit.
+	topUp bool
 }
 
 func (s *Service) ofCandidate(a OFAccount, t OFTransaction, importFrom time.Time, household []string) ofCand {
@@ -587,7 +617,7 @@ func (s *Service) ofCandidate(a OFAccount, t OFTransaction, importFrom time.Time
 	cents := int64(math.Round(math.Abs(v) * 100))
 	desc := strings.Join(strings.Fields(t.Description), " ")
 	c.tx = TxIn{Date: date, Amount: cents, Description: desc, Source: SourceOpenFinance}
-	if c.n > 0 {
+	if c.n > 0 && !ofHasParcel(desc, c.n, c.total) { // some banks already write "3/10"
 		c.tx.Description = fmt.Sprintf("%s %d/%d", desc, c.n, c.total)
 	}
 	switch {
@@ -604,6 +634,9 @@ func (s *Service) ofCandidate(a OFAccount, t OFTransaction, importFrom time.Time
 			return c
 		}
 		c.tx.Kind, c.tx.Payment = finance.Expense, finance.Credit
+		if isCarriedBalance(desc) {
+			c.skip = "saldo de fatura anterior (as compras dela já entraram uma a uma)"
+		}
 	default:
 		out := strings.EqualFold(t.Type, "DEBIT") || (t.Type == "" && v < 0)
 		c.tx.Kind = finance.Income
@@ -630,7 +663,11 @@ func (s *Service) ofCandidate(a OFAccount, t OFTransaction, importFrom time.Time
 			c.skip = "transferência entre contas suas"
 		case out && isBillPayment(t.Category, desc):
 			c.skip = "pagamento da fatura (as compras do cartão entram uma a uma)"
+		case !out && isCardTopUp(desc):
+			c.topUp = true
+			c.skip = "Pix no crédito: o cartão pôs o dinheiro na conta (a compra entra pelo cartão)"
 		}
+		c.person = ofIsPerson(t, desc, out)
 	}
 	return c
 }
@@ -1120,7 +1157,7 @@ func (s *Service) ofCategory(c ofCand, guess func(string) (catGuess, bool), recs
 			}
 		}
 	}
-	if pc, ok := s.pluggyCategory(c.tx.Kind, c.category); ok {
+	if pc, ok := s.pluggyCategory(c.tx.Kind, c.category); ok && !(c.person && utilityCategories[fold(c.category)]) {
 		return CategoryRef{ID: pc.ID}, pc.Name
 	}
 	if guessed {

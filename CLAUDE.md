@@ -114,6 +114,20 @@ balances (`open_finance_items.balances`, `ofbalances.go`); a cash account linked
 read keeps the last balances whole). `serve` syncs every 12 h through `open_finance_ledgers` (ledger
 ids only, no RLS). Tests use a fake `app.OpenFinance`; `pluggyURL` points the real client at a test server.
 
+Cold start (`internal/app/ofsetup.go`): a wallet that connects a bank before any setup is prepared by the sync
+itself, and only where the setup is empty. No card: the item's single credit account becomes the card, with the
+closing and due days of Pluggy's `creditData` (`ofEnsureCard`; closing defaults to due − 7), before the rows are
+decided, so purchases land on its faturas; a first card created later takes the imported purchases that had none
+(`SaveCard` → `chargeOrphans`, Open Finance rows only). No cash account and no cash informed: one cash account per
+bank account, linked to its balance (`ofEnsureCash`). After a bulk import (first sync, or ≥ `ofBulkImport` rows)
+`SuggestRecurrences` proposes as pending recurrences what shows about once a month with a similar value in the last
+6 months; dismissed merchants are remembered (ledger setting `rec_suggest_dismissed`). `suggest_recurrences` on MCP,
+"Sugerir pelo histórico" on Recorrentes. Reading rules added there: a Pix paid on credit comes as three lines (card
+charge, money arriving on the account, Pix leaving it) and only the card's counts (`ofPairCreditPix`); a carried
+bill ("Saldo em atraso") is not a purchase; a utility category on a transfer to a person is ignored; a parcel
+already in the bank's description is not written twice. `ReimportOpenFinance` (`reimport_open_finance`, "Reimportar
+tudo") deletes the wallet's imported transactions and seen marks and syncs from scratch.
+
 Binance (`internal/app/binance.go`, client in `binance_client.go`) is read-only crypto balances, per wallet, no admin
 gate: the wallet saves one API key (`binance_accounts`, secret sealed with `APP_DATA_KEY`), refused unless Binance's
 `apiRestrictions` shows nothing but reading (`checkReadOnly`, rechecked on every refresh; a key that gains a write

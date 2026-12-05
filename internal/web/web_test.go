@@ -120,9 +120,12 @@ func TestPagesRequireLoginAndRender(t *testing.T) {
 	// the loan (debt id 2) came with a suggested installment recurrence (id 3), shown with a nav badge
 	res, _ = client.Get(ts.URL + "/recorrentes")
 	body, _ := io.ReadAll(res.Body)
-	if !strings.Contains(string(body), "Novas parcelas para adicionar") || !strings.Contains(string(body), `class="badge"`) {
+	if !strings.Contains(string(body), "Sugestões para adicionar") || !strings.Contains(string(body), `class="badge"`) ||
+		!strings.Contains(string(body), "pela tabela do financiamento") || !strings.Contains(string(body), "Sugerir pelo histórico") {
 		t.Errorf("suggestion banner/badge missing")
 	}
+	// asking for suggestions from the history is safe on a wallet with little of it
+	post("/recorrentes/sugerir", url.Values{"tipo": {"expense"}})
 	post("/recorrentes/3/aceitar", nil)
 	// a second recurrence for the loan is refused
 	res, _ = client.PostForm(ts.URL+"/recorrentes", url.Values{"kind": {"expense"}, "description": {"Financiamento"}, "new_category": {"Financiamento"},

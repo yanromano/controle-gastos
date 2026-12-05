@@ -102,7 +102,14 @@ sem essa chave o módulo não funciona. Depois, "Conectar banco" abre o widget d
   duplicado; um pagamento a até 7 dias e 10% de uma recorrência prevista confirma a ocorrência; compras do cartão
   num mês cuja fatura foi lançada como valor total ("Fatura cartão" sem cartão) ficam de fora e são reavaliadas
   a cada sincronização;
-- o que já foi tratado fica em `open_finance_seen`, então apagar um lançamento importado não o traz de volta.
+- o que já foi tratado fica em `open_finance_seen`, então apagar um lançamento importado não o traz de volta;
+- **primeira importação**: numa carteira ainda vazia, a sincronização cadastra o cartão com o fechamento e o
+  vencimento que o banco informa (as compras já caem nas faturas), faz o caixa acompanhar o saldo da conta e sugere
+  em Recorrentes o que se repete todo mês (assinaturas, aluguel, salário); nada disso mexe no que foi configurado à
+  mão. "Sugerir pelo histórico" (ou `suggest_recurrences`) repete a busca quando quiser;
+- Pix pago com o cartão de crédito conta uma vez, pelo cartão; "saldo em atraso" da fatura não é compra;
+- **Reimportar tudo** (aba Open Finance → Como funciona, ou `reimport_open_finance`): apaga o que veio do Open
+  Finance e lê o histórico de novo, para quem conectou o banco antes de configurar o app.
 
 Cada conexão nasce no widget com um `clientUserId` derivado (HMAC) do segredo e da carteira, e o app só aceita
 um item com o `clientUserId` da própria carteira. A aba carrega o script da Pluggy fixado por versão com SRI, e só ela
