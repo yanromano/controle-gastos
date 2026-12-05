@@ -120,6 +120,42 @@ type OFCardMetadata struct {
 	InstallmentNumber int    `json:"installmentNumber"`
 	TotalInstallments int    `json:"totalInstallments"`
 	PurchaseDate      string `json:"purchaseDate"`
+	// BillID is the bill (fatura) the bank put the transaction on, when it
+	// tells (OFBiller).
+	BillID string `json:"billId"`
+}
+
+// OFBill is a credit card bill (fatura) as the bank issued it.
+type OFBill struct {
+	ID             string            `json:"id"`
+	DueDate        string            `json:"dueDate"`
+	CloseDate      string            `json:"billClosingDate"`
+	TotalAmount    float64           `json:"totalAmount"`
+	Currency       string            `json:"totalAmountCurrencyCode"`
+	MinimumPayment float64           `json:"minimumPaymentAmount"`
+	FinanceCharges []OFFinanceCharge `json:"financeCharges"`
+	Payments       []OFBillPayment   `json:"payments"`
+}
+
+// OFFinanceCharge is a charge the bank lists on a bill (interest, fees, IOF).
+// Informational: the charges also come as card transactions.
+type OFFinanceCharge struct {
+	Type           string  `json:"type"`
+	Amount         float64 `json:"amount"`
+	AdditionalInfo string  `json:"additionalInfo"`
+}
+
+// OFBillPayment is a payment the bank applied to a bill.
+type OFBillPayment struct {
+	ValueType   string  `json:"valueType"` // FULL_PAYMENT, MINIMUM_PAYMENT, OTHER
+	PaymentDate string  `json:"paymentDate"`
+	PaymentMode string  `json:"paymentMode"`
+	Amount      float64 `json:"amount"`
+}
+
+// OFBiller is an OpenFinance that also reads a card's bills.
+type OFBiller interface {
+	Bills(ctx context.Context, accountID string) ([]OFBill, error)
 }
 
 // pluggyURL is the Pluggy API (tests point it to a fake server).
@@ -289,6 +325,26 @@ func (p *Pluggy) Investments(ctx context.Context, itemID string) ([]OFInvestment
 			TotalPages int            `json:"totalPages"`
 		}
 		path := fmt.Sprintf("/investments?itemId=%s&pageSize=500&page=%d", url.QueryEscape(itemID), page)
+		if err := p.call(ctx, http.MethodGet, path, nil, &out); err != nil {
+			return all, err
+		}
+		all = append(all, out.Results...)
+		if page >= out.TotalPages {
+			break
+		}
+	}
+	return all, nil
+}
+
+// Bills lists a credit card account's bills, page by page.
+func (p *Pluggy) Bills(ctx context.Context, accountID string) ([]OFBill, error) {
+	var all []OFBill
+	for page := 1; page <= 20; page++ {
+		var out struct {
+			Results    []OFBill `json:"results"`
+			TotalPages int      `json:"totalPages"`
+		}
+		path := fmt.Sprintf("/bills?accountId=%s&pageSize=500&page=%d", url.QueryEscape(accountID), page)
 		if err := p.call(ctx, http.MethodGet, path, nil, &out); err != nil {
 			return all, err
 		}

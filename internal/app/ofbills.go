@@ -1,0 +1,159 @@
+package app
+
+import (
+	"sort"
+	"strings"
+	"time"
+
+	"controle-gastos/internal/finance"
+)
+
+// CardBill puts a bill the bank issued next to the app's fatura of the same
+// month, to tell whether the app's faturas match what was charged and paid.
+type CardBill struct {
+	Account     string        // the bank's card account
+	BillID      string        // the bank's bill
+	Month       finance.Month // the app's statement: the month the bill closed in
+	Close, Due  time.Time     // Close is zero when the bank does not tell it
+	BankTotal   int64         // what the bank charged
+	MinPayment  int64
+	Paid        int64     // payments the bank applied to this bill
+	PaidOn      time.Time // the last of them
+	Charges     int64     // finance charges the bank lists (interest, fees, IOF): informational
+	LinkedCount int       // card transactions the bank links to this bill
+	LinkedDebit int64     // their purchases and charges
+	LinkedCred  int64     // their credits (refunds, IOF back, payments received)
+	CardID      int64     // the app card compared (0 = none)
+	AppTotal    int64     // the app's fatura of Month on that card
+	AppCount    int
+}
+
+// Diff is how much the bank charged beyond the app's fatura (negative: the
+// app has more).
+func (b CardBill) Diff() int64 { return b.BankTotal - b.AppTotal }
+
+// CardBills reads the bills of a connection's cards from the bank and sets
+// each next to the app's fatura of its month, newest first. Read only: it
+// changes nothing, it answers "does every fatura match what I paid".
+func (s *Service) CardBills(id int64) ([]CardBill, error) {
+	if s.client() == nil {
+		return nil, s.errOFOff()
+	}
+	biller, ok := s.of.(OFBiller)
+	if !ok {
+		return nil, invalid("o Open Finance configurado não lê faturas")
+	}
+	it, err := s.st.OpenFinanceItem(id)
+	if err != nil {
+		return nil, notFound(err, "conexão")
+	}
+	ctx := s.st.Context()
+	pi, err := s.of.Item(ctx, it.ItemID)
+	if err != nil {
+		return nil, err
+	}
+	if pi.ClientUserID != s.of.ClientUserID(s.st.LedgerID()) {
+		return nil, invalid("%s", OFOrphanMsg)
+	}
+	accounts, err := s.of.Accounts(ctx, it.ItemID)
+	if err != nil {
+		return nil, err
+	}
+	cards, err := s.Cards()
+	if err != nil {
+		return nil, err
+	}
+	var out []CardBill
+	for _, a := range accounts {
+		if !strings.EqualFold(a.Type, "CREDIT") {
+			continue
+		}
+		card := ofAppCard(cards, a)
+		bills, err := biller.Bills(ctx, a.ID)
+		if err != nil {
+			return nil, err
+		}
+		txs, err := s.of.Transactions(ctx, a.ID, it.ImportFrom)
+		if err != nil {
+			return nil, err
+		}
+		linked := map[string]*CardBill{}
+		for _, b := range bills {
+			cb := CardBill{Account: a.Name, BillID: b.ID, Due: ofDate(b.DueDate, s.loc), Close: ofDate(b.CloseDate, s.loc),
+				BankTotal: finance.FromReais(b.TotalAmount), MinPayment: finance.FromReais(b.MinimumPayment), CardID: card.ID}
+			switch {
+			case !cb.Close.IsZero():
+				cb.Month = finance.MonthOf(cb.Close)
+			case card.ID != 0 && !cb.Due.IsZero():
+				cb.Month = card.StatementDueNear(cb.Due)
+			case !cb.Due.IsZero():
+				cb.Month = finance.MonthOf(cb.Due)
+			}
+			for _, c := range b.FinanceCharges {
+				cb.Charges += finance.FromReais(c.Amount)
+			}
+			for _, p := range b.Payments {
+				cb.Paid += finance.FromReais(p.Amount)
+				if d := ofDate(p.PaymentDate, s.loc); d.After(cb.PaidOn) {
+					cb.PaidOn = d
+				}
+			}
+			out = append(out, cb)
+		}
+		for i := range out {
+			if out[i].BillID != "" {
+				linked[out[i].BillID] = &out[i]
+			}
+		}
+		for _, t := range txs {
+			m := t.CreditCardMetadata
+			if m == nil || linked[m.BillID] == nil {
+				continue
+			}
+			cb := linked[m.BillID]
+			cb.LinkedCount++
+			v := finance.FromReais(t.Amount)
+			if v < 0 {
+				v = -v
+			}
+			if strings.EqualFold(t.Type, "CREDIT") {
+				cb.LinkedCred += v
+			} else {
+				cb.LinkedDebit += v
+			}
+		}
+		if card.ID != 0 {
+			for i := range out {
+				if out[i].CardID != card.ID || out[i].Month == 0 {
+					continue
+				}
+				items, err := s.st.StatementItems(card.ID, out[i].Month)
+				if err != nil {
+					return nil, err
+				}
+				for _, e := range items {
+					if !e.Projected {
+						out[i].AppTotal += e.Amount
+						out[i].AppCount++
+					}
+				}
+			}
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Due.After(out[j].Due) })
+	return out, nil
+}
+
+// ofAppCard is the app card a bank card account is: the one with its name,
+// else the wallet's only card.
+func ofAppCard(cards []finance.CreditCard, a OFAccount) finance.CreditCard {
+	for _, c := range cards {
+		if strings.EqualFold(strings.TrimSpace(c.Name), strings.TrimSpace(a.Name)) {
+			return c
+		}
+	}
+	if len(cards) == 1 {
+		return cards[0]
+	}
+	return finance.CreditCard{}
+}

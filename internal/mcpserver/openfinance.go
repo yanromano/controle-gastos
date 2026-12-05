@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -213,6 +214,49 @@ func (t *tools) listOpenFinanceLeftOut(ctx context.Context, _ *mcp.CallToolReque
 		}
 		out.Rows = append(out.Rows, ofRowOut{ID: r.ID, Account: acc, Date: r.Date.Format("2006-01-02"), Kind: string(r.Kind), Description: r.Description,
 			Amount: money(r.Amount), Payment: string(r.Payment), Status: r.Status, Note: r.Note})
+	}
+	return nil, out, nil
+}
+
+type cardBillOut struct {
+	Account      string   `json:"account" jsonschema:"cartão no banco"`
+	Month        string   `json:"month" jsonschema:"fatura no app (AAAA-MM, o mês em que fechou)"`
+	Close        string   `json:"close,omitempty" jsonschema:"fechamento informado pelo banco"`
+	Due          string   `json:"due"`
+	BankTotal    moneyOut `json:"bank_total" jsonschema:"valor da fatura no banco"`
+	MinPayment   moneyOut `json:"minimum_payment"`
+	Paid         moneyOut `json:"paid" jsonschema:"pagamentos que o banco aplicou nesta fatura"`
+	PaidOn       string   `json:"paid_on,omitempty"`
+	Charges      moneyOut `json:"finance_charges" jsonschema:"juros, multas e IOF listados pelo banco (informativo: também vêm como lançamentos)"`
+	LinkedCount  int      `json:"linked_count" jsonschema:"transações do cartão que o banco liga a esta fatura"`
+	LinkedDebit  moneyOut `json:"linked_debit" jsonschema:"compras e cobranças dessas transações"`
+	LinkedCredit moneyOut `json:"linked_credit" jsonschema:"créditos dessas transações (estornos, IOF de volta, pagamentos)"`
+	AppTotal     moneyOut `json:"app_total" jsonschema:"soma dos lançamentos da fatura do mesmo mês no app"`
+	AppCount     int      `json:"app_count"`
+	Difference   moneyOut `json:"difference" jsonschema:"bank_total - app_total"`
+}
+
+type cardBillsOut struct {
+	Bills []cardBillOut `json:"bills"`
+}
+
+func (t *tools) listCardBills(ctx context.Context, _ *mcp.CallToolRequest, in ofIDIn) (*mcp.CallToolResult, cardBillsOut, error) {
+	out := cardBillsOut{Bills: []cardBillOut{}}
+	bills, err := t.svcFor(ctx).CardBills(in.ID)
+	if err != nil {
+		return nil, out, toolErr(err)
+	}
+	day := func(d time.Time) string {
+		if d.IsZero() {
+			return ""
+		}
+		return d.Format("2006-01-02")
+	}
+	for _, b := range bills {
+		out.Bills = append(out.Bills, cardBillOut{Account: b.Account, Month: b.Month.String(), Close: day(b.Close), Due: day(b.Due),
+			BankTotal: money(b.BankTotal), MinPayment: money(b.MinPayment), Paid: money(b.Paid), PaidOn: day(b.PaidOn), Charges: money(b.Charges),
+			LinkedCount: b.LinkedCount, LinkedDebit: money(b.LinkedDebit), LinkedCredit: money(b.LinkedCred),
+			AppTotal: money(b.AppTotal), AppCount: b.AppCount, Difference: money(b.Diff())})
 	}
 	return nil, out, nil
 }

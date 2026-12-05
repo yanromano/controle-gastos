@@ -41,7 +41,7 @@ func coldStartBank(s *Service) *fakeOF {
 		bank = append(bank, ofTx("pay"+m, "2026-"+m+"-05", "CREDIT", 5000, "Transferência Recebida|ACME TECNOLOGIA LTDA"))
 	}
 	parcel := ofTx("parc", "2026-11-11", "DEBIT", 70, "Otica Modelo 2/10")
-	parcel.CreditCardMetadata = &OFCardMetadata{2, 10, "2026-10-11T10:00:00.000Z"}
+	parcel.CreditCardMetadata = &OFCardMetadata{InstallmentNumber: 2, TotalInstallments: 10, PurchaseDate: "2026-10-11T10:00:00.000Z"}
 	card = append(card, parcel,
 		ofTx("late", "2026-10-12", "DEBIT", 2500, "Saldo em atraso"),
 		ofTx("fine", "2026-10-12", "DEBIT", 50, "Multa de atraso"),
@@ -246,7 +246,7 @@ func TestReimportOpenFinance(t *testing.T) {
 	f.addItem(s, "item-00000001")
 	f.accounts["item-00000001"] = []OFAccount{{ID: "acc-card", Type: "CREDIT", Currency: "BRL"}}
 	parcel := ofTx("c2", "2026-11-08", "DEBIT", 100, "Loja X 2/5")
-	parcel.CreditCardMetadata = &OFCardMetadata{2, 5, "2026-10-08T10:00:00.000Z"}
+	parcel.CreditCardMetadata = &OFCardMetadata{InstallmentNumber: 2, TotalInstallments: 5, PurchaseDate: "2026-10-08T10:00:00.000Z"}
 	f.txs["acc-card"] = []OFTransaction{ofTx("c1", "2026-11-06", "DEBIT", 59.9, "Livraria"), parcel}
 	it, err := s.LinkOpenFinance("item-00000001", d("2026-11-01"))
 	if err != nil {
@@ -507,4 +507,59 @@ func TestOpenFinanceSecondBank(t *testing.T) {
 	if res, err = s.SyncOpenFinance(); err != nil || len(res.Items[0].CashLinked) != 0 {
 		t.Fatalf("manual setup: %+v %v", res, err)
 	}
+}
+
+// Each bank bill is set next to the app's fatura of the month it closed in,
+// with what was paid and the transactions the bank links to it.
+func TestCardBills(t *testing.T) {
+	s := newSvc(t)
+	f := coldStartBank(s)
+	link := func(id, bill string) {
+		for i, tx := range f.txs["acc-card"] {
+			if tx.ID == id {
+				f.txs["acc-card"][i].CreditCardMetadata = &OFCardMetadata{BillID: bill}
+			}
+		}
+	}
+	link("sub10", "b-nov")
+	link("mkt100", "b-nov")
+	f.txs["acc-card"] = append(f.txs["acc-card"], OFTransaction{ID: "pay", Date: "2026-11-09T12:00:00Z", Type: "CREDIT", Amount: -1500, Description: "Pagamento recebido", Status: "POSTED",
+		CreditCardMetadata: &OFCardMetadata{BillID: "b-nov"}})
+	f.bills["acc-card"] = []OFBill{
+		{ID: "b-oct", DueDate: "2026-10-10T00:00:00Z", CloseDate: "2026-10-03T00:00:00Z", TotalAmount: 3000},
+		{ID: "b-nov", DueDate: "2026-11-10T00:00:00Z", CloseDate: "2026-11-03T00:00:00Z", TotalAmount: 1200.5, MinimumPayment: 180,
+			FinanceCharges: []OFFinanceCharge{{Type: "IOF", Amount: 3.5}},
+			Payments:       []OFBillPayment{{ValueType: "FULL_PAYMENT", PaymentDate: "2026-11-09T00:00:00Z", Amount: 1200.5}}},
+	}
+	it, err := s.LinkOpenFinance("item-00000001", d("2026-06-01"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SyncOpenFinance(); err != nil {
+		t.Fatal(err)
+	}
+	bills, err := s.CardBills(it.ID)
+	if err != nil || len(bills) != 2 {
+		t.Fatalf("bills: %+v %v", bills, err)
+	}
+	nov, oct := bills[0], bills[1]
+	st, _ := s.Statement(nov.CardID, nov.Month)
+	if nov.Month.String() != "2026-11" || nov.BankTotal != 120050 || nov.Paid != 120050 || !nov.PaidOn.Equal(d("2026-11-09")) || nov.MinPayment != 18000 ||
+		nov.Charges != 350 || nov.LinkedCount != 3 || nov.LinkedDebit != 107000+8000 || nov.LinkedCred != 150000 || nov.CardID == 0 ||
+		nov.AppTotal != sumItems(st.Items) || nov.AppCount == 0 || nov.Diff() != nov.BankTotal-nov.AppTotal {
+		t.Fatalf("november: %+v", nov)
+	}
+	if oct.Month.String() != "2026-10" || oct.Paid != 0 || oct.LinkedCount != 0 {
+		t.Fatalf("october: %+v", oct)
+	}
+}
+
+func sumItems(es []finance.Entry) int64 {
+	var n int64
+	for _, e := range es {
+		if !e.Projected {
+			n += e.Amount
+		}
+	}
+	return n
 }

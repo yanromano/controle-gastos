@@ -32,6 +32,9 @@ func (fakeOF) Transactions(context.Context, string, time.Time) ([]app.OFTransact
 	}, nil
 }
 func (fakeOF) DeleteItem(context.Context, string) error { return nil }
+func (fakeOF) Bills(context.Context, string) ([]app.OFBill, error) {
+	return []app.OFBill{{ID: "b1", DueDate: "2026-11-10T00:00:00Z", TotalAmount: 900}}, nil
+}
 
 func TestOpenFinanceTools(t *testing.T) {
 	cs, svc := connect(t)
@@ -101,6 +104,13 @@ func TestOpenFinanceTools(t *testing.T) {
 		t.Fatalf("left out: %+v", lo)
 	}
 	call(t, cs, "list_open_finance_left_out", map[string]any{"id": it.ID, "month": "11/2026"}, nil, true)
+
+	// the connection has no card: no bills to compare
+	var bills cardBillsOut
+	call(t, cs, "list_card_bills", map[string]any{"id": it.ID}, &bills, false)
+	if len(bills.Bills) != 0 {
+		t.Fatalf("bills: %+v", bills)
+	}
 
 	// nothing repeats monthly in two days of history
 	var sug suggestOut

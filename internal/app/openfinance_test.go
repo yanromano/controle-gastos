@@ -26,10 +26,13 @@ type fakeOF struct {
 	deleted  []string
 	froms    []time.Time
 	badCreds bool
+	bills    map[string][]OFBill
 }
 
+func (f *fakeOF) Bills(_ context.Context, acc string) ([]OFBill, error) { return f.bills[acc], nil }
+
 func newFakeOF() *fakeOF {
-	return &fakeOF{items: map[string]OFItem{}, accounts: map[string][]OFAccount{}, txs: map[string][]OFTransaction{}, invs: map[string][]OFInvestment{}}
+	return &fakeOF{items: map[string]OFItem{}, accounts: map[string][]OFAccount{}, txs: map[string][]OFTransaction{}, invs: map[string][]OFInvestment{}, bills: map[string][]OFBill{}}
 }
 
 func (f *fakeOF) Verify(context.Context) error {
@@ -193,7 +196,7 @@ func TestOpenFinanceSync(t *testing.T) {
 	pending := ofTx("t6", "2026-11-12", "DEBIT", -10, "Compra pendente")
 	pending.Status = "PENDING"
 	parcel := ofTx("c2", "2026-11-08", "DEBIT", 100, "Loja X")
-	parcel.CreditCardMetadata = &OFCardMetadata{2, 5, "2026-11-07T10:00:00.000Z"}
+	parcel.CreditCardMetadata = &OFCardMetadata{InstallmentNumber: 2, TotalInstallments: 5, PurchaseDate: "2026-11-07T10:00:00.000Z"}
 	f.txs["acc-bank"] = []OFTransaction{
 		ofTx("t0", "2026-10-20", "CREDIT", 900, "antes da data inicial"),
 		ofTx("t1", "2026-11-03", "CREDIT", 5000, "Salário ACME"),
@@ -411,7 +414,7 @@ func TestOpenFinanceExistingData(t *testing.T) {
 	f.accounts["item-00000001"] = []OFAccount{{ID: "bank", Type: "BANK"}, {ID: "card", Type: "CREDIT"}}
 	parcel := func(id string, n int, amount float64, posted string) OFTransaction {
 		t := ofTx(id, posted, "DEBIT", amount, "Magazine")
-		t.CreditCardMetadata = &OFCardMetadata{n, 10, "2026-08-20T10:00:00Z"}
+		t.CreditCardMetadata = &OFCardMetadata{InstallmentNumber: n, TotalInstallments: 10, PurchaseDate: "2026-08-20T10:00:00Z"}
 		return t
 	}
 	f.txs["bank"] = []OFTransaction{
