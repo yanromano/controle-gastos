@@ -51,21 +51,25 @@
       {{end}}
       <div class="chart" role="img" aria-label="Total das faturas do {{.Card.Name}} mês a mês"><canvas id="card-hist-{{.Card.ID}}"></canvas></div>
       <p class="hint">Barras claras: faturas ainda abertas ou futuras, com o que já está lançado (parcelas e recorrências).</p>
-      <details>
-      <summary class="link">Tabela das faturas</summary>
+      <details open>
+      <summary class="link">Faturas mês a mês</summary>
+      <div class="table-scroll">
       <table class="grid compact">
-        <thead><tr><th>Fatura</th><th>Vence</th><th class="num">Itens</th><th class="num">Valor informado</th><th class="num">Total</th></tr></thead>
+        <thead><tr><th>Fatura</th><th>Vence</th><th class="num">No banco</th><th>Pagamento</th><th class="num">Itens no app</th><th class="num">Total</th></tr></thead>
         <tbody>
         {{$c := .Card}}
         {{range .Statements}}
         <tr><td><a class="link" href="/cartoes/{{$c.ID}}/fatura?mes={{.Month}}">{{.Month.Label}}</a></td>
-          <td>{{dm ($c.Due .Month)}}</td>
+          <td>{{if not (isZeroTime .BankDue)}}{{dm .BankDue}}{{else}}{{dm ($c.Due .Month)}}{{end}}</td>
+          <td class="num">{{if .HasBank}}{{brl .BankTotal}}{{else if .HasTotal}}<small class="muted">informado</small> {{brl .Declared}}{{else}}—{{end}}</td>
+          <td>{{if .HasBank}}{{if .PaidInFull}}<span class="pill ok">paga{{if not (isZeroTime .PaidOn)}} {{dm .PaidOn}}{{end}}</span>{{else if gt .Paid 0}}<span class="pill">parcial: {{brl .Paid}}</span>{{else}}<span class="pill">em aberto</span>{{end}}{{else}}<span class="muted">—</span>{{end}}</td>
           <td class="num">{{brl .Items}}{{if .Count}} <small class="muted">({{.Count}})</small>{{end}}</td>
-          <td class="num">{{if .HasTotal}}{{brl .Declared}}{{else}}—{{end}}</td>
           <td class="num"><strong>{{brl .Total}}</strong></td></tr>
         {{end}}
         </tbody>
       </table>
+      </div>
+      <p class="hint">"No banco" e "Pagamento" vêm do Open Finance. Quando o banco cobra mais do que detalha (parcelas de compras antigas, por exemplo), a diferença entra no total como "não detalhado".</p>
       </details>
       <div class="card-actions">
         <a class="btn" href="/cartoes/{{.Card.ID}}/fatura?mes={{.Open.Month}}">Abrir fatura</a>

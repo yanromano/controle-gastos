@@ -17,7 +17,9 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"controle-gastos/internal/app"
+	"controle-gastos/internal/db"
 	"controle-gastos/internal/db/dbtest"
+	"controle-gastos/internal/finance"
 	"controle-gastos/internal/mcpserver"
 )
 
@@ -411,6 +413,25 @@ func TestCardsAndStatementImport(t *testing.T) {
 	}
 	if f := string(mustGet(t, client, ts.URL+"/cartoes/1/fatura?mes=2026-11")); !strings.Contains(f, "R$ 1.000,00") {
 		t.Fatal("declared total not shown")
+	}
+	// a fatura the bank issued (Open Finance): its total, when it was paid,
+	// and what the app's items leave undetailed
+	ana, err := env.app.SignIn(context.Background(), db.GoogleUser{Sub: anaUser.Sub, Email: anaUser.Email, EmailVerified: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	oct, _ := finance.ParseMonth("2026-10")
+	if err := env.app.For(context.Background(), ana).Store().SaveBankBills([]db.BankBill{{CardID: 1, Month: oct, BillID: "b1", Total: 50000,
+		Close: time.Date(2026, 10, 4, 0, 0, 0, 0, time.UTC), Due: time.Date(2026, 10, 12, 0, 0, 0, 0, time.UTC),
+		Paid: 50000, PaidOn: time.Date(2026, 10, 11, 0, 0, 0, 0, time.UTC)}}); err != nil {
+		t.Fatal(err)
+	}
+	if f := string(mustGet(t, client, ts.URL+"/cartoes/1/fatura?mes=2026-10")); !strings.Contains(f, "No banco:") || !strings.Contains(f, "paga em 11/10/2026") ||
+		!strings.Contains(f, "vence 12/10/2026") || !strings.Contains(f, "não vem detalhado") {
+		t.Fatal("bank's fatura not shown")
+	}
+	if c := string(mustGet(t, client, ts.URL+"/cartoes")); !strings.Contains(c, "paga 11/10") || !strings.Contains(c, "Faturas mês a mês") {
+		t.Fatal("bank's payment not on the cards page")
 	}
 
 	// importing is done by the assistant over MCP: the page says so, and the

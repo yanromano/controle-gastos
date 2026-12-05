@@ -80,7 +80,7 @@ func (s *Server) cardsPage(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, err)
 			return
 		}
-		if v.Statements, err = svc.CardStatements(c.ID, 12); err != nil {
+		if v.Statements, err = svc.CardStatements(c.ID, 13); err != nil {
 			s.fail(w, err)
 			return
 		}

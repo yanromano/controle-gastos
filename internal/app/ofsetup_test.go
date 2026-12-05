@@ -569,3 +569,126 @@ func sumItems(es []finance.Entry) int64 {
 	}
 	return n
 }
+
+// The bank's bills shape the faturas: each purchase goes on the bill the
+// bank put it on, a closed bill records the bank's total and payment, and
+// what the bank charges beyond the detailed lines is the undetailed rest.
+func TestBankBillsShapeFaturas(t *testing.T) {
+	s := newSvc(t) // today 2026-11-16
+	f := coldStartBank(s)
+	it, err := s.LinkOpenFinance("item-00000001", d("2026-06-01"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SyncOpenFinance(); err != nil {
+		t.Fatal(err)
+	}
+	cards, _ := s.Cards()
+	if len(cards) != 1 {
+		t.Fatalf("cards: %+v", cards)
+	}
+	card := cards[0]
+	oct, nov, dec := finance.Month(0), finance.Month(0), finance.Month(0)
+	oct, _ = finance.ParseMonth("2026-10")
+	nov, dec = oct.Add(1), oct.Add(2)
+	has := func(m finance.Month, desc string, date string) (finance.Entry, bool) {
+		v, err := s.Statement(card.ID, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range v.Items {
+			if e.Description == desc && e.Date.Equal(d(date)) {
+				return e, true
+			}
+		}
+		return finance.Entry{}, false
+	}
+	// imported before the bills: by the closing day, 2 Oct is October's
+	if _, ok := has(oct, "Supermercado Central", "2026-10-02"); !ok {
+		t.Fatal("2 Oct purchase not on October before the bills")
+	}
+	// the bank put it on November's bill, which it closed on 4 Nov and is
+	// due on 12 Nov (not the card's usual 3 and 10)
+	for i, tx := range f.txs["acc-card"] {
+		switch tx.ID {
+		case "mkt100":
+			f.txs["acc-card"][i].CreditCardMetadata = &OFCardMetadata{BillID: "b-nov"}
+		case "parc":
+			f.txs["acc-card"][i].CreditCardMetadata.BillID = "b-dec"
+		}
+	}
+	f.bills["acc-card"] = []OFBill{
+		{ID: "b-nov", CloseDate: "2026-11-04T00:00:00Z", DueDate: "2026-11-12T00:00:00Z", TotalAmount: 2000,
+			Payments: []OFBillPayment{{ValueType: "FULL_PAYMENT", PaymentDate: "2026-11-11T00:00:00Z", Amount: 2000}}},
+		// still open: it places purchases, its total is not final yet
+		{ID: "b-dec", CloseDate: "2026-12-04T00:00:00Z", DueDate: "2026-12-12T00:00:00Z", TotalAmount: 70},
+	}
+	if _, err := s.SyncOpenFinance(); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := has(oct, "Supermercado Central", "2026-10-02"); ok {
+		t.Fatal("2 Oct purchase still on October")
+	}
+	e, ok := has(nov, "Supermercado Central", "2026-10-02")
+	if !ok || !e.CashDate.Equal(d("2026-11-12")) {
+		t.Fatalf("2 Oct purchase not on November's bill, paid on its due date: %+v %v", e, ok)
+	}
+	v, err := s.Statement(card.ID, nov)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !v.HasBank || v.BankTotal != 200000 || !v.PaidInFull() || !v.PaidOn.Equal(d("2026-11-11")) ||
+		!v.Due.Equal(d("2026-11-12")) || !v.Closing.Equal(d("2026-11-04")) ||
+		v.Total() != 200000 || v.Rest() != 200000-v.Statement.Items || v.BankGap() != v.Rest() || v.Rest() <= 0 {
+		t.Fatalf("november: bank %v %d paid %d on %v due %v total %d items %d rest %d", v.HasBank, v.BankTotal, v.Paid, v.PaidOn, v.Due, v.Total(), v.Statement.Items, v.Rest())
+	}
+	rest := v.Statement.RestEntry()
+	if !rest.CashDate.Equal(d("2026-11-12")) {
+		t.Fatalf("undetailed rest leaves cash on %v, not the bank's due date", rest.CashDate)
+	}
+	d2, _ := s.Statement(card.ID, dec)
+	if d2.HasBank || d2.HasTotal {
+		t.Fatalf("open bill recorded as final: %+v", d2.Statement)
+	}
+	if _, ok := has(dec, "Otica Modelo 2/10", "2026-11-11"); !ok {
+		t.Fatal("parcel not on the open bill")
+	}
+	// a total the person declared stays; the bank's record follows the bank
+	if _, err := s.SetStatementTotal(card.ID, nov, 210000); err != nil {
+		t.Fatal(err)
+	}
+	f.bills["acc-card"][0].TotalAmount = 2050
+	if _, err := s.SyncOpenFinance(); err != nil {
+		t.Fatal(err)
+	}
+	v, _ = s.Statement(card.ID, nov)
+	if v.Declared != 210000 || v.BankTotal != 205000 || v.PaidInFull() {
+		t.Fatalf("declared %d bank %d paid %d", v.Declared, v.BankTotal, v.Paid)
+	}
+	// with no declared total of its own, a new bank total replaces the old one
+	if _, err := s.SetStatementTotal(card.ID, nov, 0); err != nil {
+		t.Fatal(err)
+	}
+	f.bills["acc-card"][0].TotalAmount = 2000
+	if _, err := s.SyncOpenFinance(); err != nil {
+		t.Fatal(err)
+	}
+	f.bills["acc-card"][0].TotalAmount = 1990
+	if _, err := s.SyncOpenFinance(); err != nil {
+		t.Fatal(err)
+	}
+	v, _ = s.Statement(card.ID, nov)
+	if v.Declared != 199000 || v.BankTotal != 199000 || !v.PaidInFull() {
+		t.Fatalf("after the bank changed: declared %d bank %d", v.Declared, v.BankTotal)
+	}
+	sts, err := s.CardStatements(card.ID, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, st := range sts {
+		if st.Month == nov && (!st.HasBank || !st.BankDue.Equal(d("2026-11-12"))) {
+			t.Fatalf("card statements: %+v", st)
+		}
+	}
+	_ = it
+}

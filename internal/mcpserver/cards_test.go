@@ -3,6 +3,10 @@ package mcpserver
 import (
 	"strings"
 	"testing"
+	"time"
+
+	"controle-gastos/internal/db"
+	"controle-gastos/internal/finance"
 )
 
 type stmt struct {
@@ -12,6 +16,13 @@ type stmt struct {
 		Count      int                   `json:"items_count"`
 		Total      struct{ Cents int64 } `json:"total"`
 		Undetailed struct{ Cents int64 } `json:"undetailed"`
+		Bank       *struct {
+			Total    struct{ Cents int64 } `json:"total"`
+			Paid     struct{ Cents int64 } `json:"paid"`
+			PaidOn   string                `json:"paid_on"`
+			PaidFull bool                  `json:"paid_in_full"`
+			Gap      struct{ Cents int64 } `json:"gap"`
+		} `json:"bank"`
 	} `json:"statement"`
 	Items []struct {
 		Description string `json:"description"`
@@ -22,7 +33,7 @@ type stmt struct {
 }
 
 func TestCardTools(t *testing.T) {
-	cs, _ := connect(t)
+	cs, svc := connect(t)
 	call(t, cs, "save_card", map[string]any{"name": "Nubank", "closing_day": 3, "due_day": 10}, nil, false)
 	call(t, cs, "save_card", map[string]any{"name": "nubank", "closing_day": 3, "due_day": 10}, nil, true)
 	var cards struct {
@@ -52,6 +63,21 @@ func TestCardTools(t *testing.T) {
 	call(t, cs, "get_statement", map[string]any{"card": "Nubank", "month": "2026-11"}, &s, false)
 	if s.Statement.Count != 2 || s.Statement.Undetailed.Cents != 100000-1250-9990 || s.Statement.Total.Cents != 100000 {
 		t.Fatalf("after import: %+v", s)
+	}
+	if s.Statement.Bank != nil {
+		t.Fatalf("no bank record yet: %+v", s.Statement.Bank)
+	}
+	// a fatura como o banco emitiu (Open Finance): total, pagamento e o que
+	// os lançamentos não detalham
+	nov, _ := finance.ParseMonth("2026-11")
+	if err := svc.Store().SaveBankBills([]db.BankBill{{CardID: 1, Month: nov, BillID: "b1", Total: 150000,
+		Due: time.Date(2026, 11, 12, 0, 0, 0, 0, time.UTC), Paid: 150000, PaidOn: time.Date(2026, 11, 11, 0, 0, 0, 0, time.UTC)}}); err != nil {
+		t.Fatal(err)
+	}
+	call(t, cs, "get_statement", map[string]any{"card": "Nubank", "month": "2026-11"}, &s, false)
+	if b := s.Statement.Bank; b == nil || b.Total.Cents != 150000 || !b.PaidFull || b.PaidOn != "2026-11-11" || b.Gap.Cents != 150000-1250-9990 ||
+		s.Statement.Due != "2026-11-12" || s.Statement.Total.Cents != 100000 {
+		t.Fatalf("bank: %+v %+v", s.Statement, s.Statement.Bank)
 	}
 	// a parcela 4/10 já está na fatura seguinte
 	call(t, cs, "get_statement", map[string]any{"card": "Nubank", "month": "2026-12"}, &s, false)

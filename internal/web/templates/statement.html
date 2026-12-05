@@ -18,6 +18,14 @@
     <span class="kpi-sub">{{if $v.HasTotal}}valor informado {{brl $v.Declared}}{{if gt $v.Statement.Items $v.Declared}}: os itens passam dele em {{brl (sub $v.Statement.Items $v.Declared)}}{{end}}{{else}}nenhum valor informado{{end}}</span></article>
 </section>
 
+{{if $v.HasBank}}
+<p class="notice{{if $v.PaidInFull}} ok{{end}}" id="no-banco"><b>No banco:</b> fatura de {{brl $v.BankTotal}} ·
+  {{if $v.PaidInFull}}paga{{if not (isZeroTime $v.PaidOn)}} em {{dmy $v.PaidOn}}{{end}} ({{brl $v.Paid}}){{else if gt $v.Paid 0}}pago {{brl $v.Paid}}{{if not (isZeroTime $v.PaidOn)}} em {{dmy $v.PaidOn}}{{end}}, faltam {{brl (sub $v.BankTotal $v.Paid)}}{{else}}ainda não paga{{end}}.
+  {{if gt $v.BankGap 0}}{{brl $v.BankGap}} dela não vem detalhado pelo Open Finance (parcelas de compras antigas, por exemplo): entra como "não detalhado".
+  {{else if lt $v.BankGap 0}}O app tem {{brl (sub $v.Statement.Items $v.BankTotal)}} a mais que o banco (um estorno ou crédito que o app não desconta).
+  {{else}}Os lançamentos batem com o banco.{{end}}</p>
+{{end}}
+
 {{if $v.Loose}}
 <p class="notice">Esta fatura tem um total lançado como gasto ("Fatura cartão", ou um gasto no crédito sem cartão no mês). Junto com os itens detalhados, o mesmo gasto conta duas vezes. Exclua esse total e, se quiser manter o valor cheio, informe-o em "Valor cheio" ao lado:
   {{range $v.Loose}}<a class="link" href="/lancamentos/{{.ID}}/editar">{{if .Description}}{{.Description}}{{else}}{{.Category}}{{end}} {{brl .Amount}}</a> {{end}}</p>

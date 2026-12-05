@@ -1,7 +1,11 @@
 package db
 
 import (
+	"errors"
 	"sort"
+	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"controle-gastos/internal/finance"
 )
@@ -167,7 +171,8 @@ func (s *Store) Statements(cards map[int64]finance.CreditCard, from, to finance.
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	rows, err = s.query(`SELECT card_id, month, total_cents FROM card_statements WHERE month BETWEEN $1 AND $2`, from.String(), to.String())
+	rows, err = s.query(`SELECT card_id, month, total_cents, bank_total_cents, paid_cents, paid_on, due_date
+		FROM card_statements WHERE month BETWEEN $1 AND $2`, from.String(), to.String())
 	if err != nil {
 		return nil, err
 	}
@@ -176,7 +181,9 @@ func (s *Store) Statements(cards map[int64]finance.CreditCard, from, to finance.
 		var k statementKey
 		var m string
 		var total int64
-		if err := rows.Scan(&k.card, &m, &total); err != nil {
+		var bank, paid *int64
+		var on, due *time.Time
+		if err := rows.Scan(&k.card, &m, &total, &bank, &paid, &on, &due); err != nil {
 			return nil, err
 		}
 		if k.month, err = finance.ParseMonth(m); err != nil {
@@ -184,6 +191,18 @@ func (s *Store) Statements(cards map[int64]finance.CreditCard, from, to finance.
 		}
 		st := get(k)
 		st.Declared, st.HasTotal = total, true
+		if bank != nil {
+			st.HasBank, st.BankTotal = true, *bank
+			if paid != nil {
+				st.Paid = *paid
+			}
+			if on != nil {
+				st.PaidOn = *on
+			}
+			if due != nil {
+				st.BankDue = *due
+			}
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -321,4 +340,93 @@ func (s *Store) DeleteInstallmentsFrom(group int64, n int) (int, error) {
 	err := s.queryRow(`WITH d AS (DELETE FROM transactions WHERE installment_group = $1 AND installment_n >= $2 RETURNING 1)
 		SELECT count(*) FROM d`, group, n).Scan(&count)
 	return count, err
+}
+
+// BankBill is a fatura as the bank issued it (Open Finance).
+type BankBill struct {
+	CardID     int64
+	Month      finance.Month
+	BillID     string
+	Total      int64
+	Close, Due time.Time // zero: not told
+	Paid       int64
+	PaidOn     time.Time
+}
+
+// SaveBankBills records the bank's faturas. A statement with no declared
+// total, or whose declared total is the one the bank gave before, takes the
+// bank's total; a total the person declared stays.
+func (s *Store) SaveBankBills(bills []BankBill) error {
+	return s.InTx(func(s *Store) error {
+		for _, b := range bills {
+			if err := s.exec(`INSERT INTO card_statements (card_id, month, total_cents, bank_bill_id, bank_total_cents, close_date, due_date, paid_cents, paid_on)
+				VALUES ($1, $2, $3, $4, $3, $5, $6, $7, $8)
+				ON CONFLICT (ledger_id, card_id, month) DO UPDATE SET
+					total_cents = CASE WHEN card_statements.bank_total_cents IS NOT NULL AND card_statements.total_cents = card_statements.bank_total_cents
+						THEN EXCLUDED.total_cents ELSE card_statements.total_cents END,
+					bank_bill_id = EXCLUDED.bank_bill_id, bank_total_cents = EXCLUDED.bank_total_cents,
+					close_date = EXCLUDED.close_date, due_date = EXCLUDED.due_date,
+					paid_cents = EXCLUDED.paid_cents, paid_on = EXCLUDED.paid_on`,
+				b.CardID, b.Month.String(), b.Total, b.BillID, nullDate(b.Close), nullDate(b.Due), b.Paid, nullDate(b.PaidOn)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// StatementBank is the bank's record of a fatura, if Open Finance read it.
+func (s *Store) StatementBank(cardID int64, m finance.Month) (BankBill, bool, error) {
+	b := BankBill{CardID: cardID, Month: m}
+	var id *string
+	var total, paid *int64
+	var cl, due, on *time.Time
+	err := s.queryRow(`SELECT bank_bill_id, bank_total_cents, close_date, due_date, paid_cents, paid_on
+		FROM card_statements WHERE card_id = $1 AND month = $2`, cardID, m.String()).Scan(&id, &total, &cl, &due, &paid, &on)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return b, false, nil
+	}
+	if err != nil || id == nil || total == nil {
+		return b, false, err
+	}
+	b.BillID, b.Total = *id, *total
+	if cl != nil {
+		b.Close = *cl
+	}
+	if due != nil {
+		b.Due = *due
+	}
+	if paid != nil {
+		b.Paid = *paid
+	}
+	if on != nil {
+		b.PaidOn = *on
+	}
+	return b, true, nil
+}
+
+// TxPlace moves an imported card transaction to the fatura the bank put it on.
+type TxPlace struct {
+	ExternalID string
+	CardID     int64
+	Statement  finance.Month
+	CashDate   time.Time
+}
+
+// PlaceTransactions moves imported transactions to the faturas the bank put
+// them on: the one imported from the bank transaction, or the one it was
+// judged a duplicate of (only on the same card, and only when something
+// changes).
+func (s *Store) PlaceTransactions(rows []TxPlace) error {
+	return s.InTx(func(s *Store) error {
+		for _, r := range rows {
+			if err := s.exec(`UPDATE transactions SET statement_month = $3, cash_date = $4
+				WHERE (external_id = $1 OR id = (SELECT entry_id FROM open_finance_seen WHERE external_id = $1))
+				AND card_id = $2 AND (statement_month IS DISTINCT FROM $3 OR cash_date IS DISTINCT FROM $4)`,
+				r.ExternalID, r.CardID, r.Statement.String(), r.CashDate); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }

@@ -380,7 +380,8 @@ func (s *Service) PreviewOpenFinance(id int64) (OFPreview, error) {
 		return OFPreview{}, notFound(err, "conexão")
 	}
 	p := OFPreview{Item: it}
-	status, rows, err := s.ofRows(it)
+	bills, _ := s.ofBills(it)
+	status, rows, _, err := s.ofRows(it, bills)
 	if err != nil {
 		return p, err
 	}
@@ -465,7 +466,8 @@ func (s *Service) syncItem(it db.OpenFinanceItem, exclude map[string]bool) OFIte
 	// a wallet without cards gets the bank's card first, so the purchases
 	// below already fall on its faturas
 	r.CardCreated = s.ofEnsureCard(it)
-	status, rows, err := s.ofRows(it)
+	bills, bank := s.ofBills(it)
+	status, rows, moves, err := s.ofRows(it, bills)
 	var retry time.Time
 	if err == nil {
 		for i := range rows {
@@ -475,6 +477,13 @@ func (s *Service) syncItem(it db.OpenFinanceItem, exclude map[string]bool) OFIte
 		}
 		r.Status = cmpOr(status, r.Status)
 		err = s.saveRows(rows, &r)
+		if err == nil {
+			// the faturas as the bank closed them: each purchase on its bill,
+			// and the bill's total, dates and payment
+			if err = s.st.PlaceTransactions(moves); err == nil {
+				err = s.st.SaveBankBills(bank)
+			}
+		}
 		if berr := s.readOFBalances(it); berr != nil {
 			r.BalanceError = berr.Error()
 		} else {
@@ -502,18 +511,18 @@ func (s *Service) syncItem(it db.OpenFinanceItem, exclude map[string]bool) OFIte
 }
 
 // ofRows fetches the item's transactions not handled before and decides each.
-func (s *Service) ofRows(it db.OpenFinanceItem) (status string, rows []OFRow, err error) {
+func (s *Service) ofRows(it db.OpenFinanceItem, bills map[string]ofBillInfo) (status string, rows []OFRow, moves []db.TxPlace, err error) {
 	ctx := s.st.Context()
 	pi, err := s.of.Item(ctx, it.ItemID)
 	var he *httpError
 	if errors.As(err, &he) && he.status == http.StatusNotFound {
-		return "", nil, invalid("%s", OFOrphanMsg)
+		return "", nil, nil, invalid("%s", OFOrphanMsg)
 	}
 	if err != nil {
-		return "", nil, err
+		return "", nil, nil, err
 	}
 	if pi.ClientUserID != s.of.ClientUserID(s.st.LedgerID()) {
-		return "", nil, invalid("%s", OFOrphanMsg)
+		return "", nil, nil, invalid("%s", OFOrphanMsg)
 	}
 	from := it.ImportFrom
 	if !it.SyncedAt.IsZero() {
@@ -539,6 +548,11 @@ func (s *Service) ofRows(it db.OpenFinanceItem) (status string, rows []OFRow, er
 			return it.ImportFrom // a bank added to the connection: its whole history
 		}
 		since := from
+		if strings.EqualFold(a.Type, "CREDIT") && len(bills) > 0 {
+			// the bank's bills place every purchase on its fatura: read the
+			// whole card history, so purchases imported before move too
+			return it.ImportFrom
+		}
 		if strings.EqualFold(a.Type, "CREDIT") {
 			// refunds of an IOF come a fatura or two later: look back far
 			// enough to undo the IOF (seen transactions are skipped cheaply)
@@ -552,10 +566,11 @@ func (s *Service) ofRows(it db.OpenFinanceItem) (status string, rows []OFRow, er
 		return since
 	})
 	if err != nil {
-		return pi.Status, nil, err
+		return pi.Status, nil, nil, err
 	}
+	moves = ofPlaceOnBills(cands, bills)
 	rows, err = s.decide(cands)
-	return pi.Status, rows, err
+	return pi.Status, rows, moves, err
 }
 
 // ofNewAccount: a bank account that appeared in a connection already synced
@@ -616,8 +631,10 @@ type ofCand struct {
 	person bool
 	// topUp: money the card put on the account to pay a Pix on credit.
 	topUp bool
-	// bill: the bank's bill (fatura) of a card transaction, when it tells
-	bill string
+	// bill: the bank's bill (fatura) of a card transaction, when it tells;
+	// billDue: that bill's due date, once the bill is known
+	bill    string
+	billDue time.Time
 }
 
 func (s *Service) ofCandidate(a OFAccount, t OFTransaction, importFrom time.Time, household []string) ofCand {
@@ -1038,6 +1055,9 @@ func (s *Service) decide(cands []ofCand) ([]OFRow, error) {
 		row, err := s.txInput(in)
 		if err != nil {
 			return nil, err
+		}
+		if !c.billDue.IsZero() && row.CardID != 0 {
+			row.CashDate = c.billDue // the bank's due date, not the card's usual day
 		}
 		row.ExternalID, row.OccurredAt = c.ext, c.at
 		if c.total > 0 { // the budget counts a parcelled purchase once, on parcel 1

@@ -136,6 +136,15 @@ by first + last name ("PIX ENVIADO - DES Ana Souza" for Ana Maria Souza). Recurr
 suggestions below `recMinAmount` are not made; a bank account new to a connection also triggers them. `OpenFinanceLeftOut`
 (`list_open_finance_left_out`, "O que ficou de fora" at `/perfil/open-finance/{id}/fora?mes=`) re-reads a month from
 the bank and lists the rows the rules keep out, with the reason: it explains a month that spent more than it earned.
+Card bills (`ofbills.go`, `GET /bills`, best effort through `OFBiller`; only regulated connections have them) shape
+the faturas on every sync: a purchase whose `creditCardMetadata.billId` the bank tells goes on that bill's statement
+(the month the bank closed it) and due date, also when imported before or judged a duplicate (`ofPlaceOnBills` →
+`PlaceTransactions`; with bills the card's whole history is read). A closed bill is saved on `card_statements`
+(`SaveBankBills`: `bank_total_cents`, close/due dates, payments): the declared total follows the bank's unless the
+person declared another, so what the bank charges beyond its detailed lines (parcels of old purchases, for one)
+is the undetailed rest. `Statement` carries `HasBank`/`BankTotal`/`Paid`/`PaidOn` (`PaidInFull`, `BankGap`), shown on
+the fatura page, the cards page and in `get_statement` (`bank`). `list_card_bills`/`list_card_bill_items` compare
+the bank's bill with the app line by line.
 
 Binance (`internal/app/binance.go`, client in `binance_client.go`) is read-only crypto balances, per wallet, no admin
 gate: the wallet saves one API key (`binance_accounts`, secret sealed with `APP_DATA_KEY`), refused unless Binance's

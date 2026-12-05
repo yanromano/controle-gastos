@@ -10,18 +10,27 @@ import (
 )
 
 type statementOut struct {
-	Card       string   `json:"card"`
-	CardID     int64    `json:"card_id"`
-	Month      string   `json:"month" jsonschema:"mês em que a fatura fecha (AAAA-MM)"`
-	Closing    string   `json:"closing_date"`
-	Due        string   `json:"due_date" jsonschema:"vencimento: quando a fatura sai do caixa"`
-	Open       bool     `json:"open,omitempty" jsonschema:"ainda recebe compras"`
-	Items      moneyOut `json:"items" jsonschema:"soma das compras lançadas na fatura"`
-	Count      int      `json:"items_count"`
-	Declared   moneyOut `json:"declared_total,omitempty" jsonschema:"valor cheio informado (set_statement_total)"`
-	HasTotal   bool     `json:"has_declared_total,omitempty"`
-	Undetailed moneyOut `json:"undetailed" jsonschema:"parte do valor informado não coberta pelas compras"`
-	Total      moneyOut `json:"total" jsonschema:"o que a fatura cobra: o maior entre a soma das compras e o valor informado"`
+	Card       string       `json:"card"`
+	CardID     int64        `json:"card_id"`
+	Month      string       `json:"month" jsonschema:"mês em que a fatura fecha (AAAA-MM)"`
+	Closing    string       `json:"closing_date"`
+	Due        string       `json:"due_date" jsonschema:"vencimento: quando a fatura sai do caixa"`
+	Open       bool         `json:"open,omitempty" jsonschema:"ainda recebe compras"`
+	Items      moneyOut     `json:"items" jsonschema:"soma das compras lançadas na fatura"`
+	Count      int          `json:"items_count"`
+	Declared   moneyOut     `json:"declared_total,omitempty" jsonschema:"valor cheio informado (set_statement_total)"`
+	HasTotal   bool         `json:"has_declared_total,omitempty"`
+	Undetailed moneyOut     `json:"undetailed" jsonschema:"parte do valor informado não coberta pelas compras"`
+	Total      moneyOut     `json:"total" jsonschema:"o que a fatura cobra: o maior entre a soma das compras e o valor informado"`
+	Bank       *bankBillOut `json:"bank,omitempty" jsonschema:"a fatura como o banco emitiu (Open Finance)"`
+}
+
+type bankBillOut struct {
+	Total    moneyOut `json:"total" jsonschema:"valor cobrado pelo banco"`
+	Paid     moneyOut `json:"paid" jsonschema:"pagamentos aplicados pelo banco"`
+	PaidOn   string   `json:"paid_on,omitempty"`
+	PaidFull bool     `json:"paid_in_full"`
+	Gap      moneyOut `json:"gap" jsonschema:"total do banco - compras no app: o que o Open Finance não detalha (negativo: o app tem a mais, ex.: um estorno)"`
 }
 
 func statementOf(v app.StatementView) statementOut {
@@ -29,6 +38,12 @@ func statementOf(v app.StatementView) statementOut {
 		Open: v.Open, Items: money(v.Statement.Items), Count: v.Count, Undetailed: money(v.Rest()), Total: money(v.Total()), HasTotal: v.HasTotal}
 	if v.HasTotal {
 		o.Declared = money(v.Declared)
+	}
+	if v.HasBank {
+		o.Bank = &bankBillOut{Total: money(v.BankTotal), Paid: money(v.Paid), PaidFull: v.PaidInFull(), Gap: money(v.BankGap())}
+		if !v.PaidOn.IsZero() {
+			o.Bank.PaidOn = iso(v.PaidOn)
+		}
 	}
 	return o
 }

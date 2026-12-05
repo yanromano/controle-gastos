@@ -114,6 +114,10 @@ sem essa chave o módulo não funciona. Depois, "Conectar banco" abre o widget d
 - **O que ficou de fora** (⋯ no banco, ou `list_open_finance_left_out`): o que o banco mostrou num mês e não virou
   lançamento, com o motivo (fatura, transferência entre contas suas, aplicação/resgate…). Explica um mês que gastou
   mais do que entrou;
+- **faturas do cartão como o banco fechou**: cada compra vai para a fatura em que o banco a lançou, e cada fatura
+  fechada mostra o valor cobrado pelo banco, se foi paga e quando (página do cartão e da fatura, ou `get_statement`).
+  O que o banco cobra sem detalhar pelo Open Finance (parcelas de compras antigas, por exemplo) entra como "não
+  detalhado", então o total do mês bate com a fatura. `list_card_bills` compara banco e app fatura a fatura;
 - **Reimportar tudo** (aba Open Finance → Como funciona, ou `reimport_open_finance`): apaga o que veio do Open
   Finance e lê o histórico de novo, para quem conectou o banco antes de configurar o app.
 

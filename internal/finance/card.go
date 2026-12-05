@@ -97,7 +97,21 @@ type Statement struct {
 	Count    int
 	Declared int64 // valor informado da fatura (0 = não informado)
 	HasTotal bool
+	// Bank is the fatura as the bank issued it (Open Finance): its total,
+	// what was paid on it and when. HasBank = the bank told.
+	HasBank   bool
+	BankTotal int64
+	Paid      int64
+	PaidOn    time.Time
+	BankDue   time.Time
 }
+
+// PaidInFull: the bank applied payments covering its whole total.
+func (s Statement) PaidInFull() bool { return s.HasBank && s.Paid >= s.BankTotal }
+
+// BankGap is what the app's items miss of the bank's total (negative: the
+// app has more, e.g. a refund the app does not subtract).
+func (s Statement) BankGap() int64 { return s.BankTotal - s.Items }
 
 // Total is what the statement charges: the declared total or, if larger or
 // not declared, the sum of its items.
@@ -112,9 +126,13 @@ const RestCategory = "Fatura cartão"
 // RestEntry is the entry standing for the undetailed part of the statement:
 // dated on the closing day (competência) and paid on the due date.
 func (s Statement) RestEntry() Entry {
+	due := s.Card.Due(s.Month)
+	if !s.BankDue.IsZero() {
+		due = s.BankDue
+	}
 	return Entry{
 		Kind: Expense, Date: s.Card.Closing(s.Month), Amount: s.Rest(), Category: RestCategory,
 		Description: "Fatura " + s.Card.Name + " (não detalhado)", Payment: Credit,
-		CardID: s.Card.ID, Card: s.Card.Name, Statement: s.Month, CashDate: s.Card.Due(s.Month), StatementRest: true,
+		CardID: s.Card.ID, Card: s.Card.Name, Statement: s.Month, CashDate: due, StatementRest: true,
 	}
 }

@@ -320,6 +320,18 @@ func (s *Service) Statement(cardID int64, m finance.Month) (StatementView, error
 	}
 	for _, st := range sts {
 		v.Declared, v.HasTotal = st.Declared, st.HasTotal
+		v.HasBank, v.BankTotal, v.Paid, v.PaidOn, v.BankDue = st.HasBank, st.BankTotal, st.Paid, st.PaidOn, st.BankDue
+	}
+	if b, ok, err := s.st.StatementBank(cardID, m); err != nil {
+		return v, err
+	} else if ok {
+		// the bank's own dates for this fatura
+		if !b.Close.IsZero() {
+			v.Closing = b.Close
+		}
+		if !b.Due.IsZero() {
+			v.Due = b.Due
+		}
 	}
 	v.splitByCategory()
 	return v, nil

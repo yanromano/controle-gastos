@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"controle-gastos/internal/db"
 	"controle-gastos/internal/finance"
 )
 
@@ -210,4 +211,98 @@ func (s *Service) CardBillItems(id int64, billID string) ([]CardBillItem, error)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Date.Before(out[j].Date) })
 	return out, nil
+}
+
+// ofBillInfo is where a bank bill sits in the app: its card, its statement
+// (the month it closed in) and its due date.
+type ofBillInfo struct {
+	CardID int64
+	Month  finance.Month
+	Due    time.Time
+}
+
+// ofBills reads the bills of the connection's cards: where each bill sits in
+// the app, and the closed ones as the bank's record of the fatura. Best
+// effort: a bank or a provider without bills leaves the faturas as the
+// closing day makes them.
+func (s *Service) ofBills(it db.OpenFinanceItem) (map[string]ofBillInfo, []db.BankBill) {
+	biller, ok := s.of.(OFBiller)
+	if !ok || !s.CardsEnabled() {
+		return nil, nil
+	}
+	ctx := s.st.Context()
+	accounts, err := s.of.Accounts(ctx, it.ItemID)
+	if err != nil {
+		return nil, nil
+	}
+	cards, err := s.Cards()
+	if err != nil || len(cards) == 0 {
+		return nil, nil
+	}
+	today := s.Today()
+	info := map[string]ofBillInfo{}
+	var bank []db.BankBill
+	for _, a := range accounts {
+		if !strings.EqualFold(a.Type, "CREDIT") {
+			continue
+		}
+		card := ofAppCard(cards, a)
+		if card.ID == 0 {
+			continue
+		}
+		bills, err := biller.Bills(ctx, a.ID)
+		if err != nil {
+			continue
+		}
+		for _, b := range bills {
+			cl, due := ofDate(b.CloseDate, s.loc), ofDate(b.DueDate, s.loc)
+			var m finance.Month
+			switch {
+			case !cl.IsZero():
+				m = finance.MonthOf(cl)
+			case !due.IsZero():
+				m = card.StatementDueNear(due)
+			default:
+				continue
+			}
+			if due.IsZero() {
+				due = card.Due(m)
+			}
+			info[b.ID] = ofBillInfo{CardID: card.ID, Month: m, Due: due}
+			if !cl.IsZero() && cl.After(today) {
+				continue // still open: its total is not final
+			}
+			bb := db.BankBill{CardID: card.ID, Month: m, BillID: b.ID, Total: finance.FromReais(b.TotalAmount), Close: cl, Due: due}
+			for _, p := range b.Payments {
+				bb.Paid += finance.FromReais(p.Amount)
+				if d := ofDate(p.PaymentDate, s.loc); d.After(bb.PaidOn) {
+					bb.PaidOn = d
+				}
+			}
+			if bb.Total < 0 {
+				bb.Total = 0 // a bill in credit charges nothing
+			}
+			bank = append(bank, bb)
+		}
+	}
+	return info, bank
+}
+
+// ofPlaceOnBills puts each card purchase whose bill the bank tells on that
+// bill's statement and due date: on the rows about to be imported, and as
+// moves for the ones imported before (the bank closes a bill after its
+// purchases came in, and closes it on its own calendar, not always on the
+// card's closing day).
+func ofPlaceOnBills(cands []ofCand, bills map[string]ofBillInfo) []db.TxPlace {
+	var moves []db.TxPlace
+	for i := range cands {
+		c := &cands[i]
+		b, ok := bills[c.bill]
+		if !ok || !c.card || c.ignore || c.tx.Kind != finance.Expense {
+			continue
+		}
+		c.tx.Statement, c.tx.CardID, c.billDue = b.Month, b.CardID, b.Due
+		moves = append(moves, db.TxPlace{ExternalID: c.ext, CardID: b.CardID, Statement: b.Month, CashDate: b.Due})
+	}
+	return moves
 }
