@@ -531,27 +531,34 @@ func (s *Service) SuggestRecurrences() (int, error) {
 				recent++
 			}
 		}
-		// about once a month: a supermarket visited every week is not a bill
-		if recent < 3 || len(es) > len(months)+1 {
+		// about once a month: a supermarket visited every week is not a bill,
+		// a salary with a bonus or a 13th now and then still is
+		if recent < 3 || 2*len(es) > 3*len(months)+2 {
 			continue
 		}
 		amounts := make([]int64, len(es))
-		days := make([]int, len(es))
 		for i, e := range es {
-			amounts[i], days[i] = e.Amount, e.Date.Day()
+			amounts[i] = e.Amount
 		}
 		sort.Slice(amounts, func(i, j int) bool { return amounts[i] < amounts[j] })
-		sort.Ints(days)
 		median := amounts[len(amounts)/2]
-		near := 0
-		for _, a := range amounts {
-			if abs64(a-median)*100 <= median*recSpreadLimit {
-				near++
+		// the regular ones: within the spread of the median. An extra (a
+		// bonus, a 13th) neither sets the value nor the day.
+		var regular []finance.Entry
+		for _, e := range es {
+			if abs64(e.Amount-median)*100 <= median*recSpreadLimit {
+				regular = append(regular, e)
 			}
 		}
-		if median < recMinAmount || near < 3 || abs64(last.Amount-median)*100 > median*recSpreadLimit {
-			continue // the values are all over the place
+		if median < recMinAmount || len(regular) < 3 || finance.MonthOf(regular[len(regular)-1].Date) < cur.Add(-1) {
+			continue // the values are all over the place, or the regular one stopped
 		}
+		last = regular[len(regular)-1]
+		days := make([]int, len(regular))
+		for i, e := range regular {
+			days[i] = e.Date.Day()
+		}
+		sort.Ints(days)
 		desc := recName(last.Description)
 		in := RecIn{Kind: sr.kind, Description: desc, Category: CategoryRef{ID: last.CategoryID}, Amount: last.Amount,
 			Day: days[len(days)/2], Interval: 1, Start: lastMonth.Add(1), EndMode: finance.EndNever, Pending: true}

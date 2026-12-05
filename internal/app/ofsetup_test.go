@@ -455,10 +455,12 @@ func TestOpenFinanceSecondBank(t *testing.T) {
 			ofTx("out"+m, "2026-"+m+"-08", "DEBIT", -5000, "PIX ENVIADO - DES Maria Souza "+m+"/"+m+" - DOCTO: 13551"+m),
 			ofTx("yld"+m, "2026-"+m+"-10", "CREDIT", 0.01, "RENTAB.INVEST FACILCRED* - DOCTO: 50439"+m))
 	}
+	// a 13th salary in one month does not make the salary less monthly
+	f.txs["acc-brad"] = append(f.txs["acc-brad"], ofTx("13o", "2026-11-14", "CREDIT", 3000, "TRANSF SALDO C/SAL P/CC - BCO 237 AGE 00348 CTA 0017941-8 - DOCTO: 1400348"))
 	// someone else with the holder's surname is not the holder
 	f.txs["acc-brad"] = append(f.txs["acc-brad"], ofTx("dad", "2026-11-20", "DEBIT", -300, "PIX ENVIADO - DES Paulo Souza 20/11 - DOCTO: 77"))
 	res, err = s.SyncOpenFinance()
-	if err != nil || res.Imported != 11 || len(res.Items[0].CashLinked) != 2 || res.Suggested != 1 {
+	if err != nil || res.Imported != 12 || len(res.Items[0].CashLinked) != 2 || res.Suggested != 1 {
 		t.Fatalf("second bank: %+v %v", res, err)
 	}
 	if got := strings.Join(res.Items[0].CashLinked, ";"); got != "Banco Bradesco 0001234-5;Banco Bradesco 0001234-5 · corrente" {
@@ -468,7 +470,7 @@ func TestOpenFinanceSecondBank(t *testing.T) {
 	for _, e := range txs {
 		switch {
 		case strings.HasPrefix(e.Description, "TRANSF SALDO"):
-			if e.Kind != finance.Income || e.Category != "Salário" || e.Amount != 600000 {
+			if e.Kind != finance.Income || e.Category != "Salário" || (e.Amount != 600000 && e.Amount != 300000) {
 				t.Fatalf("salary: %+v", e)
 			}
 		case strings.HasPrefix(e.Description, "RENTAB"), strings.Contains(e.Description, "Paulo Souza"):
