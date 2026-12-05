@@ -249,7 +249,8 @@ func TestOpenFinanceSync(t *testing.T) {
 	for _, e := range txs {
 		got[e.Description] = e
 	}
-	if e := got["Salário ACME"]; e.Kind != finance.Income || e.Amount != 500000 || e.Category != "Outros" {
+	// the description says it is pay: Salário, even without the bank's category
+	if e := got["Salário ACME"]; e.Kind != finance.Income || e.Amount != 500000 || e.Category != "Salário" {
 		t.Fatalf("income: %+v", e)
 	}
 	if e := got["Pix enviado padaria"]; e.Payment != finance.Pix || e.Amount != 3000 {

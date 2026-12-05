@@ -525,7 +525,15 @@ func (s *Service) ofRows(it db.OpenFinanceItem) (status string, rows []OFRow, er
 			}
 		}
 	}
+	// the accounts the connection had at the last sync (their balances)
+	known := map[string]bool{}
+	for _, b := range it.Balances {
+		known[b.ID] = true
+	}
 	cands, err := s.ofFetch(it, func(a OFAccount) time.Time {
+		if ofNewAccount(it, known, a) {
+			return it.ImportFrom // a bank added to the connection: its whole history
+		}
 		since := from
 		if strings.EqualFold(a.Type, "CREDIT") {
 			// refunds of an IOF come a fatura or two later: look back far
@@ -544,6 +552,14 @@ func (s *Service) ofRows(it db.OpenFinanceItem) (status string, rows []OFRow, er
 	}
 	rows, err = s.decide(cands)
 	return pi.Status, rows, err
+}
+
+// ofNewAccount: a bank account that appeared in a connection already synced
+// (MeuPluggy shares a second bank through the same connection). Known are the
+// accounts whose balance the last sync read; with none read yet, nothing is
+// taken as new (the first sync reads everything anyway).
+func ofNewAccount(it db.OpenFinanceItem, known map[string]bool, a OFAccount) bool {
+	return !it.SyncedAt.IsZero() && len(known) > 0 && !strings.EqualFold(a.Type, "CREDIT") && brl(a.Currency) && !known[a.ID]
 }
 
 // ofFetch reads the transactions of the item's accounts it imports (the
@@ -1170,6 +1186,12 @@ func (s *Service) ofCategory(c ofCand, guess func(string) (catGuess, bool), recs
 				}
 			}
 		}
+	}
+	if c.tx.Kind == finance.Income && isSalary(c.tx.Description, c.category) {
+		if cat, ok, err := s.findCategory(finance.Income, "Salário"); err == nil && ok {
+			return CategoryRef{ID: cat.ID}, cat.Name
+		}
+		return CategoryRef{Name: "Salário", Create: true}, "Salário"
 	}
 	if pc, ok := s.pluggyCategory(c.tx.Kind, c.category); ok && !(c.person && utilityCategories[fold(c.category)]) {
 		return CategoryRef{ID: pc.ID}, pc.Name

@@ -108,6 +108,9 @@ sem essa chave o módulo não funciona. Depois, "Conectar banco" abre o widget d
   em Recorrentes o que se repete todo mês (assinaturas, aluguel, salário); nada disso mexe no que foi configurado à
   mão. "Sugerir pelo histórico" (ou `suggest_recurrences`) repete a busca quando quiser;
 - Pix pago com o cartão de crédito conta uma vez, pelo cartão; "saldo em atraso" da fatura não é compra;
+- **mais de um banco**: o salário cai num banco e os gastos saem de outro? Conecte os dois (no MeuPluggy, os dois
+  podem vir pela mesma conexão). O banco novo traz o histórico, o saldo dele entra no caixa, o salário vai para
+  Salário e a transferência entre as suas contas não conta como receita nem como gasto;
 - **O que ficou de fora** (⋯ no banco, ou `list_open_finance_left_out`): o que o banco mostrou num mês e não virou
   lançamento, com o motivo (fatura, transferência entre contas suas, aplicação/resgate…). Explica um mês que gastou
   mais do que entrou;

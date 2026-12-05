@@ -111,15 +111,33 @@ func (s *Service) chargeOrphans(card finance.CreditCard) (int, error) {
 // ofEnsureCash makes the cash follow the bank: a wallet with no cash account
 // and no cash ever informed gets one account per bank account of the
 // connection, linked to its balance (applyOFBalances then sets the values).
+// A wallet whose cash already follows only the banks gets an account for a
+// bank account that just appeared (a second bank connected); one the person
+// removed is not created again, since only balances unknown before count.
 // Investments are left for the person to add: not all of them are cash.
 // It returns the names of the accounts created.
 func (s *Service) ofEnsureCash(it db.OpenFinanceItem) []string {
 	accs, err := s.st.CashAccounts()
-	if err != nil || len(accs) > 0 {
+	if err != nil {
 		return nil
 	}
-	if snap, err := s.st.LatestSnapshot(); err != nil || snap.Set {
-		return nil // the person informs the cash by hand
+	linked, before := map[string]bool{}, map[string]bool{}
+	if len(accs) == 0 {
+		if snap, err := s.st.LatestSnapshot(); err != nil || snap.Set {
+			return nil // the person informs the cash by hand
+		}
+	} else {
+		for _, a := range accs {
+			if len(a.OFSources) == 0 {
+				return nil // an account informed by hand: the setup is the person's
+			}
+			for _, src := range a.OFSources {
+				linked[src] = true
+			}
+		}
+		for _, b := range it.Balances { // read before this sync
+			before[b.ID] = true
+		}
 	}
 	fresh, err := s.st.OpenFinanceItem(it.ID)
 	if err != nil {
@@ -127,7 +145,7 @@ func (s *Service) ofEnsureCash(it db.OpenFinanceItem) []string {
 	}
 	var names []string
 	for _, b := range fresh.Balances {
-		if b.Kind != "account" {
+		if b.Kind != "account" || linked[b.ID] || before[b.ID] {
 			continue
 		}
 		name := ofAccountName(b.Name, it.Connector)
@@ -164,6 +182,21 @@ func ofAccountName(name, connector string) string {
 }
 
 // ---------- reading the bank's statement ----------
+
+// isSalary: an income the bank or its description says is pay ("CRED
+// SALARIO", "Pagto folha", "Pró-labore").
+func isSalary(desc, category string) bool {
+	if fold(category) == "salary" {
+		return true
+	}
+	d := fold(desc)
+	for _, w := range []string{"salario", "folha de pagamento", "pagto folha", "pgto folha", "credito folha", "proventos", "pro labore", "pro-labore", "prolabore"} {
+		if strings.Contains(d, w) {
+			return true
+		}
+	}
+	return false
+}
 
 var reParcelSuffix = regexp.MustCompile(`(^|\D)0*(\d{1,2})\s*/\s*0*(\d{1,2})\s*$`)
 

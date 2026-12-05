@@ -414,3 +414,74 @@ func TestOpenFinanceLeftOut(t *testing.T) {
 		t.Fatalf("all: %+v %v", p, err)
 	}
 }
+
+// A second bank shared through the same connection (MeuPluggy) brings its
+// whole history, its balance joins the cash, and the salary is a salary; the
+// money moved between the person's two banks counts on neither side.
+func TestOpenFinanceSecondBank(t *testing.T) {
+	s := newSvc(t)
+	f := newFakeOF()
+	s.SetOpenFinance(f)
+	f.addItem(s, "item-00000001")
+	owner := "MARIA EXEMPLO SOUZA"
+	nu := OFAccount{ID: "acc-nu", Type: "BANK", Currency: "BRL", Name: "Nu Pagamentos S.A. - Instituição de Pagamento", Balance: 1000, Owner: owner}
+	f.accounts["item-00000001"] = []OFAccount{nu}
+	f.txs["acc-nu"] = []OFTransaction{
+		ofTx("nu1", "2026-09-08", "CREDIT", 5000, "Transferência Recebida|MARIA EXEMPLO SOUZA"),
+		ofTx("nu2", "2026-11-08", "CREDIT", 5000, "Transferência Recebida|MARIA EXEMPLO SOUZA"),
+	}
+	it, err := s.LinkOpenFinance("item-00000001", d("2026-06-01"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetOpenFinanceBank(it.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	res, err := s.SyncOpenFinance()
+	if err != nil || res.Imported != 0 || len(res.Items[0].CashLinked) != 1 {
+		t.Fatalf("first sync: %+v %v", res, err)
+	}
+
+	// the salary bank shows up later, with months of history
+	brad := OFAccount{ID: "acc-brad", Type: "BANK", Currency: "BRL", Name: "Banco Bradesco S.A. - Conta Corrente", Balance: 2500, Owner: owner}
+	f.accounts["item-00000001"] = []OFAccount{nu, brad}
+	for _, m := range []string{"07", "08", "09", "10", "11"} {
+		f.txs["acc-brad"] = append(f.txs["acc-brad"],
+			ofTx("sal"+m, "2026-"+m+"-05", "CREDIT", 6000, "CRED SALARIO EMPRESA EXEMPLO LTDA"),
+			ofTx("out"+m, "2026-"+m+"-08", "DEBIT", -5000, "Transferência enviada|MARIA EXEMPLO SOUZA"))
+	}
+	res, err = s.SyncOpenFinance()
+	if err != nil || res.Imported != 5 || len(res.Items[0].CashLinked) != 1 || !strings.Contains(res.Items[0].CashLinked[0], "Bradesco") {
+		t.Fatalf("second bank: %+v %v", res, err)
+	}
+	txs, _ := s.st.Transactions(d("2026-06-01"), d("2026-12-31"))
+	for _, e := range txs {
+		if e.Kind != finance.Income || e.Category != "Salário" || e.Amount != 600000 {
+			t.Fatalf("only the salaries come in: %+v", e)
+		}
+	}
+	snap, _ := s.st.LatestSnapshot()
+	if snap.Amount != 350000 {
+		t.Fatalf("cash = both banks: %+v", snap)
+	}
+	// the person removes the Bradesco cash account: it is not created again
+	accs, _ := s.st.CashAccounts()
+	for _, a := range accs {
+		if strings.Contains(a.Name, "Bradesco") {
+			if _, err := s.DeleteCashAccount(a.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if res, err = s.SyncOpenFinance(); err != nil || len(res.Items[0].CashLinked) != 0 {
+		t.Fatalf("recreated: %+v %v", res, err)
+	}
+	// an account informed by hand stops the automatic setup
+	if _, err := s.SaveCashAccount(CashAccountIn{Name: "Carteira"}); err != nil {
+		t.Fatal(err)
+	}
+	f.accounts["item-00000001"] = append(f.accounts["item-00000001"], OFAccount{ID: "acc-3", Type: "BANK", Currency: "BRL", Name: "Banco Três", Balance: 10})
+	if res, err = s.SyncOpenFinance(); err != nil || len(res.Items[0].CashLinked) != 0 {
+		t.Fatalf("manual setup: %+v %v", res, err)
+	}
+}
