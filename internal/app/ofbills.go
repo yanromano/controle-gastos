@@ -214,11 +214,22 @@ func (s *Service) CardBillItems(id int64, billID string) ([]CardBillItem, error)
 }
 
 // ofBillInfo is where a bank bill sits in the app: its card, its statement
-// (the month it closed in) and its due date.
+// (the month it closed in) and the day it leaves the cash: the day it was
+// paid in full, else its due date.
 type ofBillInfo struct {
 	CardID int64
 	Month  finance.Month
 	Due    time.Time
+}
+
+// billCashDay is the day a fatura leaves the cash: the day the bank applied
+// the payments that cover it (a fatura paid late or early leaves then), else
+// its due date.
+func billCashDay(due time.Time, total, paid int64, paidOn time.Time) time.Time {
+	if total > 0 && paid >= total && !paidOn.IsZero() {
+		return paidOn
+	}
+	return due
 }
 
 // ofBills reads the bills of the connection's cards: where each bill sits in
@@ -268,16 +279,16 @@ func (s *Service) ofBills(it db.OpenFinanceItem) (map[string]ofBillInfo, []db.Ba
 			if due.IsZero() {
 				due = card.Due(m)
 			}
-			info[b.ID] = ofBillInfo{CardID: card.ID, Month: m, Due: due}
-			if !cl.IsZero() && cl.After(today) {
-				continue // still open: its total is not final
-			}
 			bb := db.BankBill{CardID: card.ID, Month: m, BillID: b.ID, Total: finance.FromReais(b.TotalAmount), Close: cl, Due: due}
 			for _, p := range b.Payments {
 				bb.Paid += finance.FromReais(p.Amount)
 				if d := ofDate(p.PaymentDate, s.loc); d.After(bb.PaidOn) {
 					bb.PaidOn = d
 				}
+			}
+			info[b.ID] = ofBillInfo{CardID: card.ID, Month: m, Due: billCashDay(due, bb.Total, bb.Paid, bb.PaidOn)}
+			if !cl.IsZero() && cl.After(today) {
+				continue // still open: its total is not final
 			}
 			if bb.Total < 0 {
 				bb.Total = 0 // a bill in credit charges nothing

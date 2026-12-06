@@ -130,6 +130,9 @@ func (s Statement) RestEntry() Entry {
 	if !s.BankDue.IsZero() {
 		due = s.BankDue
 	}
+	if s.PaidInFull() && !s.PaidOn.IsZero() {
+		due = s.PaidOn // paid early or late: it left the cash that day
+	}
 	return Entry{
 		Kind: Expense, Date: s.Card.Closing(s.Month), Amount: s.Rest(), Category: RestCategory,
 		Description: "Fatura " + s.Card.Name + " (não detalhado)", Payment: Credit,

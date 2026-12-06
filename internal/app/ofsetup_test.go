@@ -639,9 +639,10 @@ func TestBankBillsShapeFaturas(t *testing.T) {
 	if _, ok := has(oct, "Supermercado Central", "2026-10-02"); ok {
 		t.Fatal("2 Oct purchase still on October")
 	}
+	// paid in full on the 11th, a day before it was due: it left the cash then
 	e, ok := has(nov, "Supermercado Central", "2026-10-02")
-	if !ok || !e.CashDate.Equal(d("2026-11-12")) {
-		t.Fatalf("2 Oct purchase not on November's bill, paid on its due date: %+v %v", e, ok)
+	if !ok || !e.CashDate.Equal(d("2026-11-11")) {
+		t.Fatalf("2 Oct purchase not on November's bill, leaving the cash the day it was paid: %+v %v", e, ok)
 	}
 	v, err := s.Statement(card.ID, nov)
 	if err != nil {
@@ -653,8 +654,8 @@ func TestBankBillsShapeFaturas(t *testing.T) {
 		t.Fatalf("november: bank %v %d paid %d on %v due %v total %d items %d rest %d", v.HasBank, v.BankTotal, v.Paid, v.PaidOn, v.Due, v.Total(), v.Statement.Items, v.Rest())
 	}
 	rest := v.Statement.RestEntry()
-	if !rest.CashDate.Equal(d("2026-11-12")) {
-		t.Fatalf("undetailed rest leaves cash on %v, not the bank's due date", rest.CashDate)
+	if !rest.CashDate.Equal(d("2026-11-11")) {
+		t.Fatalf("undetailed rest leaves cash on %v, not the day the bill was paid", rest.CashDate)
 	}
 	d2, _ := s.Statement(card.ID, dec)
 	if d2.HasBank || d2.HasTotal {

@@ -138,7 +138,8 @@ suggestions below `recMinAmount` are not made; a bank account new to a connectio
 the bank and lists the rows the rules keep out, with the reason: it explains a month that spent more than it earned.
 Card bills (`ofbills.go`, `GET /bills`, best effort through `OFBiller`; only regulated connections have them) shape
 the faturas on every sync: a purchase whose `creditCardMetadata.billId` the bank tells goes on that bill's statement
-(the month the bank closed it) and due date, also when imported before or judged a duplicate (`ofPlaceOnBills` →
+(the month the bank closed it) and cash day (`billCashDay`: the day it was paid in full, else its due date; the
+undetailed rest too), also when imported before or judged a duplicate (`ofPlaceOnBills` →
 `PlaceTransactions`; with bills the card's whole history is read). A closed bill is saved on `card_statements`
 (`SaveBankBills`: `bank_total_cents`, close/due dates, payments): the declared total follows the bank's unless the
 person declared another, so what the bank charges beyond its detailed lines (parcels of old purchases, for one)
