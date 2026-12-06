@@ -118,6 +118,8 @@ sem essa chave o módulo não funciona. Depois, "Conectar banco" abre o widget d
   fechada mostra o valor cobrado pelo banco, se foi paga e quando (página do cartão e da fatura, ou `get_statement`).
   O que o banco cobra sem detalhar pelo Open Finance (parcelas de compras antigas, por exemplo) entra como "não
   detalhado", então o total do mês bate com a fatura. `list_card_bills` compara banco e app fatura a fatura;
+- estorno no cartão de mesmo valor e na mesma fatura de uma cobrança (compra cancelada, juros que o banco
+  perdoou) cancela a cobrança: nenhum dos dois conta;
 - **Reimportar tudo** (aba Open Finance → Como funciona, ou `reimport_open_finance`): apaga o que veio do Open
   Finance e lê o histórico de novo, para quem conectou o banco antes de configurar o app.
 

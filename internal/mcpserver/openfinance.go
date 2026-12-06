@@ -69,6 +69,7 @@ type ofSyncItemOut struct {
 	Duplicates   int      `json:"duplicates" jsonschema:"já estavam no app (lançados à mão ou por fatura)"`
 	Error        string   `json:"error,omitempty"`
 	IOFRefunded  int      `json:"iof_refunded,omitempty" jsonschema:"IOFs apagados porque o cartão os estornou depois (benefício)"`
+	Refunded     int      `json:"refunded,omitempty" jsonschema:"cobranças apagadas porque um estorno de mesmo valor veio na mesma fatura (compra cancelada, juros perdoados)"`
 	BalanceError string   `json:"balance_error,omitempty" jsonschema:"os saldos das contas e investimentos não foram lidos (as transações entraram)"`
 	CardCreated  string   `json:"card_created,omitempty" jsonschema:"cartão que esta sincronização cadastrou sozinha, com o fechamento e o vencimento que o banco informou (carteira sem cartão): peça ao usuário para conferir os dias em list_cards"`
 	CashLinked   []string `json:"cash_linked,omitempty" jsonschema:"contas do caixa criadas e ligadas ao saldo do banco (carteira sem caixa informado)"`
@@ -96,7 +97,7 @@ func (t *tools) syncOpenFinance(ctx context.Context, _ *mcp.CallToolRequest, _ s
 
 func syncItemOut(it app.OFItemSync) ofSyncItemOut {
 	return ofSyncItemOut{ID: it.ID, Bank: it.Connector, Status: it.Status, Imported: it.Imported, Recurrence: it.Recurrence,
-		Discarded: it.Discarded, Skipped: it.Skipped, Duplicates: it.Duplicates, Error: it.Error, BalanceError: it.BalanceError, IOFRefunded: it.IOFRefunded,
+		Discarded: it.Discarded, Skipped: it.Skipped, Duplicates: it.Duplicates, Error: it.Error, BalanceError: it.BalanceError, IOFRefunded: it.IOFRefunded, Refunded: it.Refunded,
 		CardCreated: it.CardCreated, CashLinked: it.CashLinked}
 }
 

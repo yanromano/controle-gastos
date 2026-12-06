@@ -263,6 +263,44 @@ func isCardTopUp(desc string) bool {
 		strings.Contains(d, "valor adicionado por cartao de credito")
 }
 
+// ofPairRefunds pairs a card credit with a charge of the same value (±1
+// centavo) on the same bill: the bank gave that charge back (a cancelled
+// purchase, interest it waived as "Encerramento de dívida"), so neither
+// counts. The payment of the bill is no refund, and a refund on another bill
+// stays as it is (the purchase happened). IOF refunds have their own rule.
+func ofPairRefunds(cands []ofCand) {
+	used := map[int]bool{}
+	for i := range cands {
+		cr := &cands[i]
+		if cr.ignore || !cr.card || cr.bill == "" || cr.iofRefund || cr.tx.Kind != finance.Income ||
+			strings.Contains(fold(cr.tx.Description), "pagamento") {
+			continue
+		}
+		best := -1
+		for j := range cands {
+			c := &cands[j]
+			if used[j] || c.ignore || !c.card || c.bill != cr.bill || c.skip != "" || c.tx.Kind != finance.Expense ||
+				abs64(c.tx.Amount-cr.tx.Amount) > 1 {
+				continue
+			}
+			if best < 0 || absDur(cr.tx.Date.Sub(c.tx.Date)) < absDur(cr.tx.Date.Sub(cands[best].tx.Date)) {
+				best = j
+			}
+		}
+		if best < 0 {
+			continue
+		}
+		used[best] = true
+		ch := &cands[best]
+		ch.skip = "estornado na mesma fatura (" + cr.tx.Description + ")"
+		cr.refundOf = ch.ext
+		cr.skip = "estorno de " + ch.tx.Description + " (mesma fatura): a cobrança não conta"
+	}
+}
+
+// ofRefundKey marks a same-bill refund as applied (its charge deleted).
+func ofRefundKey(ext string) string { return "estorno:" + ext }
+
 // ofPairCreditPix handles a Pix paid with the credit card. The bank shows it
 // three times: the card's charge (value + fee), the value arriving on the
 // account, and the Pix leaving it. Only the card's charge is spending: the

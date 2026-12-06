@@ -692,3 +692,82 @@ func TestBankBillsShapeFaturas(t *testing.T) {
 	}
 	_ = it
 }
+
+// A credit on the card refunding a charge of the same value on the same bill
+// cancels it: interest the bank waived, a purchase undone. The payment of
+// the bill is no refund, and a refund on another bill leaves the purchase.
+func TestRefundOnTheSameBill(t *testing.T) {
+	s := newSvc(t) // today 2026-11-16
+	f := coldStartBank(s)
+	on := func(tx OFTransaction, bill string) OFTransaction {
+		tx.CreditCardMetadata = &OFCardMetadata{BillID: bill}
+		return tx
+	}
+	credit := func(id, date string, v float64, desc, bill string) OFTransaction {
+		return OFTransaction{ID: id, Date: date + "T12:00:00Z", Type: "CREDIT", Amount: -v, Description: desc, Status: "POSTED",
+			CreditCardMetadata: &OFCardMetadata{BillID: bill}}
+	}
+	f.txs["acc-card"] = append(f.txs["acc-card"],
+		on(ofTx("juros", "2026-10-14", "DEBIT", 208.47, "Juros de dívida encerrada"), "b-nov"),
+		on(ofTx("multa", "2026-10-14", "DEBIT", 174.58, "Multa por atraso"), "b-nov"),
+		on(ofTx("tv", "2026-10-20", "DEBIT", 1500, "Loja de Eletrônicos"), "b-nov"),
+		credit("paytv", "2026-10-25", 1500, "Pagamento recebido", "b-nov"),
+		on(ofTx("tenis", "2026-10-21", "DEBIT", 99.9, "Loja de Esportes"), "b-nov"),
+		on(ofTx("livro", "2026-10-22", "DEBIT", 45, "Livraria Central"), "b-nov"),
+		credit("livro-back", "2026-11-06", 45, "Estorno Livraria Central", "b-dec"),
+	)
+	if _, err := s.LinkOpenFinance("item-00000001", d("2026-06-01")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SyncOpenFinance(); err != nil {
+		t.Fatal(err)
+	}
+	count := func(desc string) int {
+		es, _, err := s.st.Entries(finance.MonthOf(d("2026-09-01")), finance.MonthOf(d("2026-12-01")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, e := range es {
+			if e.ID != 0 && e.Description == desc {
+				n++
+			}
+		}
+		return n
+	}
+	for _, desc := range []string{"Juros de dívida encerrada", "Multa por atraso", "Loja de Eletrônicos", "Loja de Esportes", "Livraria Central"} {
+		if count(desc) != 1 {
+			t.Fatalf("%s not imported once: %d", desc, count(desc))
+		}
+	}
+	// the bank waives the interest and undoes the sneakers, on the same bill
+	f.txs["acc-card"] = append(f.txs["acc-card"],
+		credit("waive", "2026-10-14", 208.47, "Encerramento de dívida", "b-nov"),
+		credit("tenis-back", "2026-10-23", 99.9, "Estorno Loja de Esportes", "b-nov"))
+	res, err := s.SyncOpenFinance()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Items) != 1 || res.Items[0].Refunded != 2 {
+		t.Fatalf("sync: %+v", res.Items)
+	}
+	if count("Juros de dívida encerrada") != 0 || count("Loja de Esportes") != 0 {
+		t.Fatal("refunded charges still counted")
+	}
+	// the late fee, the purchase paid with the bill's payment and the one
+	// refunded on a later bill stay
+	if count("Multa por atraso") != 1 || count("Loja de Eletrônicos") != 1 || count("Livraria Central") != 1 {
+		t.Fatal("a charge with no refund on its bill left")
+	}
+	// applied once: a later sync deletes nothing more and brings nothing back
+	if res, err = s.SyncOpenFinance(); err != nil || res.Items[0].Refunded != 0 || res.Items[0].Imported != 0 {
+		t.Fatalf("second sync: %+v %v", res.Items, err)
+	}
+	// both sides new in the same sync: neither comes in
+	f.txs["acc-card"] = append(f.txs["acc-card"],
+		on(ofTx("mug", "2026-11-10", "DEBIT", 30, "Loja de Canecas"), "b-dec"),
+		credit("mug-back", "2026-11-11", 30, "Estorno Loja de Canecas", "b-dec"))
+	if res, err = s.SyncOpenFinance(); err != nil || res.Items[0].Imported != 0 || count("Loja de Canecas") != 0 {
+		t.Fatalf("same-sync refund: %+v %v", res.Items, err)
+	}
+}

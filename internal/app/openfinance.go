@@ -305,7 +305,9 @@ type OFRow struct {
 	Category    string     // for OFNew and OFRecurrence
 	keepTrying  bool       // a conflict: not marked seen, decided again next time
 	row         db.TxInput // what gets saved (OFNew, OFRecurrence)
-	deleteID    int64      // an IOF refund: the IOF transaction it deletes
+	deleteID    int64      // a refund: the charge it deletes (an IOF, or a charge on the same bill)
+	refund      bool       // deleteID is a charge refunded on the same bill (not an IOF)
+	applyKey    string     // a refund applied: marked seen so it is not applied twice
 	matchID     int64      // a duplicate: the app transaction it repeats
 }
 
@@ -345,6 +347,9 @@ type OFItemSync struct {
 	Discarded  int // left out by the user (ImportOpenFinance exclude)
 	// IOFRefunded: IOFs deleted because the card refunded them later.
 	IOFRefunded int
+	// Refunded: charges deleted because a refund of the same value came on
+	// the same bill (a cancelled purchase, interest the bank waived).
+	Refunded int
 	// newAccount: a bank account appeared in the connection (its history
 	// came in), so the recurrences are looked for again
 	newAccount bool
@@ -607,6 +612,7 @@ func (s *Service) ofFetch(it db.OpenFinanceItem, since func(OFAccount) time.Time
 		}
 	}
 	ofPairCreditPix(cands)
+	ofPairRefunds(cands)
 	return cands, nil
 }
 
@@ -626,6 +632,10 @@ type ofCand struct {
 	// iofRefund: a card credit giving back an IOF (a card benefit); it
 	// deletes the IOF it refunds, retroactively, once (ofIOFRefundKey).
 	iofRefund bool
+	// refundOf: a card credit refunding a charge of the same value on the
+	// same bill (ofPairRefunds): the bank id of that charge, which does not
+	// count; deleted if imported before, once (ofRefundKey).
+	refundOf string
 	// person: on the account, the other side is a person (CPF), or looks
 	// like one: a utility category from the bank is then a mistake.
 	person bool
@@ -905,6 +915,9 @@ func (s *Service) decide(cands []ofCand) ([]OFRow, error) {
 			if c.iofRefund {
 				ids = append(ids, ofIOFRefundKey(c.ext))
 			}
+			if c.refundOf != "" {
+				ids = append(ids, ofRefundKey(c.ext))
+			}
 		}
 	}
 	seen, err := s.st.OpenFinanceSeen(ids)
@@ -917,6 +930,9 @@ func (s *Service) decide(cands []ofCand) ([]OFRow, error) {
 		key := c.ext
 		if c.iofRefund { // seen as a skipped credit before: still to apply
 			key = ofIOFRefundKey(c.ext)
+		}
+		if c.refundOf != "" {
+			key = ofRefundKey(c.ext)
 		}
 		if c.ignore || seen[key] {
 			continue
@@ -963,6 +979,17 @@ func (s *Service) decide(cands []ofCand) ([]OFRow, error) {
 	if err != nil {
 		return nil, err
 	}
+	// the imported charges that a refund on the same bill cancels
+	var refundOf []string
+	for _, c := range todo {
+		if c.refundOf != "" {
+			refundOf = append(refundOf, c.refundOf)
+		}
+	}
+	refunded, err := s.st.TxIDsByExternal(refundOf)
+	if err != nil {
+		return nil, err
+	}
 	usedOcc := map[string]bool{}
 	recs, err := s.st.Recurrences()
 	if err != nil {
@@ -981,11 +1008,23 @@ func (s *Service) decide(cands []ofCand) ([]OFRow, error) {
 	var rows []OFRow
 	for _, c := range todo {
 		r := OFRow{ID: c.ext, Card: c.card, Date: c.tx.Date, Description: c.tx.Description, Amount: c.tx.Amount, Kind: c.tx.Kind, Payment: c.tx.Payment}
+		if c.refundOf != "" {
+			// the charge it refunds does not count: if it came in before,
+			// it leaves now (only a row imported from the bank, never one
+			// entered by hand)
+			r.Status, r.Note, r.applyKey = OFSkipped, c.skip, ofRefundKey(c.ext)
+			if id, ok := refunded[c.refundOf]; ok && !used[id] {
+				used[id] = true
+				r.deleteID, r.refund = id, true
+			}
+			rows = append(rows, r)
+			continue
+		}
 		if c.iofRefund {
 			r.Status = OFSkipped
 			if e, ok := ofRefundedIOF(existing, c.tx, used); ok {
 				used[e.ID] = true
-				r.deleteID = e.ID
+				r.deleteID, r.applyKey = e.ID, ofIOFRefundKey(c.ext)
 				r.Note = "estorno do IOF de " + e.Date.Format("02/01/2006") + " (" + finance.BRL(e.Amount) + "): o IOF sai do cartão"
 			} else {
 				// the IOF may be entered later (a statement): its key stays
@@ -1263,8 +1302,14 @@ func (s *Service) saveRows(rows []OFRow, r *OFItemSync) error {
 	for _, row := range rows {
 		if row.deleteID != 0 {
 			del = append(del, row.deleteID)
-			seen = append(seen, db.OFSeen{ID: ofIOFRefundKey(row.ID)})
-			r.IOFRefunded++
+			if row.refund {
+				r.Refunded++
+			} else {
+				r.IOFRefunded++
+			}
+		}
+		if row.applyKey != "" {
+			seen = append(seen, db.OFSeen{ID: row.applyKey})
 		}
 		switch row.Status {
 		case OFNew, OFRecurrence:

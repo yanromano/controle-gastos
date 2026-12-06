@@ -101,7 +101,7 @@ func importSummary(res app.OFItemSync) string {
 	if res.Discarded > 0 {
 		msg += fmt.Sprintf("; %d desconsiderado(s)", res.Discarded)
 	}
-	return msg + iofSummary(res.IOFRefunded) + setupSummary(res)
+	return msg + iofSummary(res.IOFRefunded) + refundSummary(res.Refunded) + setupSummary(res)
 }
 
 // setupSummary tells what the sync set up by itself for a wallet that had
@@ -218,11 +218,12 @@ func (s *Server) syncOpenFinance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	msg := "Sincronizado" + syncSummary(res.Imported)
-	iof := 0
+	iof, refunded := 0, 0
 	for _, it := range res.Items {
 		iof += it.IOFRefunded
+		refunded += it.Refunded
 	}
-	msg += iofSummary(iof)
+	msg += iofSummary(iof) + refundSummary(refunded)
 	for _, it := range res.Items {
 		msg += setupSummary(it)
 		if it.Error != "" {
@@ -244,6 +245,16 @@ func iofSummary(n int) string {
 		return "; 1 IOF estornado saiu do cartão"
 	}
 	return fmt.Sprintf("; %d IOFs estornados saíram do cartão", n)
+}
+
+func refundSummary(n int) string {
+	switch n {
+	case 0:
+		return ""
+	case 1:
+		return "; 1 cobrança estornada na mesma fatura saiu do cartão"
+	}
+	return fmt.Sprintf("; %d cobranças estornadas na mesma fatura saíram do cartão", n)
 }
 
 func syncSummary(n int) string {

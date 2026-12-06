@@ -344,3 +344,25 @@ func (s *Store) ResetOpenFinanceImport(source string) (int, error) {
 	})
 	return n, err
 }
+
+// TxIDsByExternal finds the transactions imported from these external ids.
+func (s *Store) TxIDsByExternal(exts []string) (map[string]int64, error) {
+	out := map[string]int64{}
+	if len(exts) == 0 {
+		return out, nil
+	}
+	rows, err := s.query(`SELECT external_id, id FROM transactions WHERE external_id = ANY($1)`, exts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ext string
+		var id int64
+		if err := rows.Scan(&ext, &id); err != nil {
+			return nil, err
+		}
+		out[ext] = id
+	}
+	return out, rows.Err()
+}

@@ -144,7 +144,10 @@ the faturas on every sync: a purchase whose `creditCardMetadata.billId` the bank
 person declared another, so what the bank charges beyond its detailed lines (parcels of old purchases, for one)
 is the undetailed rest. `Statement` carries `HasBank`/`BankTotal`/`Paid`/`PaidOn` (`PaidInFull`, `BankGap`), shown on
 the fatura page, the cards page and in `get_statement` (`bank`). `list_card_bills`/`list_card_bill_items` compare
-the bank's bill with the app line by line.
+the bank's bill with the app line by line. A card credit refunding a charge of the same value on the same bill
+(`ofPairRefunds`: a cancelled purchase, interest waived as "Encerramento de dívida"; never the bill's payment)
+cancels it: neither counts, and a charge imported before is deleted once (`ofRefundKey`; only rows imported from
+the bank). A refund on another bill leaves the purchase.
 
 Binance (`internal/app/binance.go`, client in `binance_client.go`) is read-only crypto balances, per wallet, no admin
 gate: the wallet saves one API key (`binance_accounts`, secret sealed with `APP_DATA_KEY`), refused unless Binance's
