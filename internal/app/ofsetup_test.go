@@ -464,7 +464,7 @@ func TestOpenFinanceSecondBank(t *testing.T) {
 	// a 13th salary in one month does not make the salary less monthly
 	f.txs["acc-brad"] = append(f.txs["acc-brad"], ofTx("13o", "2026-11-14", "CREDIT", 3000, "TRANSF SALDO C/SAL P/CC - BCO 237 AGE 00348 CTA 0017941-8 - DOCTO: 1400348"))
 	// someone else with the holder's surname is not the holder
-	f.txs["acc-brad"] = append(f.txs["acc-brad"], ofTx("dad", "2026-11-20", "DEBIT", -300, "PIX ENVIADO - DES Paulo Souza 20/11 - DOCTO: 77"))
+	f.txs["acc-brad"] = append(f.txs["acc-brad"], ofTx("pix3", "2026-11-20", "DEBIT", -300, "PIX ENVIADO - DES Carlos Lima 20/11 - DOCTO: 77"))
 	res, err = s.SyncOpenFinance()
 	if err != nil || res.Imported != 17 || len(res.Items[0].CashLinked) != 2 || res.Suggested != 1 {
 		t.Fatalf("second bank: %+v %v", res, err)
@@ -479,7 +479,7 @@ func TestOpenFinanceSecondBank(t *testing.T) {
 			if e.Kind != finance.Income || e.Category != "Salário" || (e.Amount != 600000 && e.Amount != 300000) {
 				t.Fatalf("salary: %+v", e)
 			}
-		case strings.HasPrefix(e.Description, "RENTAB"), strings.Contains(e.Description, "Paulo Souza"):
+		case strings.HasPrefix(e.Description, "RENTAB"), strings.Contains(e.Description, "Carlos Lima"):
 		case strings.Contains(fold(e.Description), "maria"):
 			if !e.Transfer() || e.Amount != 500000 {
 				t.Fatalf("own transfer not a move: %+v", e)
@@ -812,12 +812,12 @@ func TestOwnTransfersMoveTheCash(t *testing.T) {
 	if res, err := s.SyncOpenFinance(); err != nil || res.Imported != 0 {
 		t.Fatalf("only once: %+v %v", res, err)
 	}
-	f.txs["acc-nu"] = append(f.txs["acc-nu"], ofTx("own2", "2026-11-07", "CREDIT", 6611.90, "Transferência Recebida|MARIA EXEMPLO SOUZA"))
+	f.txs["acc-nu"] = append(f.txs["acc-nu"], ofTx("own2", "2026-11-07", "CREDIT", 5432.11, "Transferência Recebida|MARIA EXEMPLO SOUZA"))
 	if _, err := s.SyncOpenFinance(); err != nil {
 		t.Fatal(err)
 	}
 	// the salary, a day before and one centavo apart, is no duplicate of it
-	f.txs["acc-nu"] = append(f.txs["acc-nu"], ofTx("sal", "2026-11-06", "CREDIT", 6611.89, "TRANSF SALDO C/SAL P/CC - DOCTO: 1"))
+	f.txs["acc-nu"] = append(f.txs["acc-nu"], ofTx("sal", "2026-11-06", "CREDIT", 5432.10, "TRANSF SALDO C/SAL P/CC - DOCTO: 1"))
 	if res, err := s.SyncOpenFinance(); err != nil || res.Imported != 1 || res.Items[0].Duplicates != 0 {
 		t.Fatalf("salary: %+v %v", res, err)
 	}
@@ -825,7 +825,7 @@ func TestOwnTransfersMoveTheCash(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o.Summary.Income != 661189 {
+	if o.Summary.Income != 543210 {
 		t.Fatalf("income counts the salary only: %d", o.Summary.Income)
 	}
 	for _, fm := range o.FlowRows {
@@ -835,7 +835,7 @@ func TestOwnTransfersMoveTheCash(t *testing.T) {
 				t.Fatalf("october: in %d moved %d", fm.In, fm.Moved)
 			}
 		case "2026-11":
-			if fm.In != 661189 || fm.Moved != 661190 || !fm.HasPay() || fm.Opening+fm.In-fm.Out+fm.Moved != fm.Closing {
+			if fm.In != 543210 || fm.Moved != 543211 || !fm.HasPay() || fm.Opening+fm.In-fm.Out+fm.Moved != fm.Closing {
 				t.Fatalf("november: %+v", fm)
 			}
 		}

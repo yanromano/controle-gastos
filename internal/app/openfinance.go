@@ -828,14 +828,14 @@ func isOwnTransfer(a OFAccount, t OFTransaction, desc string, out bool) bool {
 	if _, after, ok := strings.Cut(desc, "|"); ok {
 		other += " | " + after
 	} else {
-		// the name inside the bank's own text ("PIX ENVIADO - DES Yan Romano 09/10")
+		// the name inside the bank's own text ("PIX ENVIADO - DES Maria Souza 09/10")
 		other += " | " + desc
 	}
 	return strings.Contains(fold(other), owner) || hasWords(other, ofShortName(owner))
 }
 
 // ofShortName is the first and last of a full name: banks often write the
-// holder as "Yan Romano" for "Yan Xavier Romano".
+// holder as "Maria Souza" for "Maria Exemplo Souza".
 func ofShortName(owner string) string {
 	f := strings.Fields(owner)
 	return f[0] + " " + f[len(f)-1]
