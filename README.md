@@ -125,6 +125,10 @@ sem essa chave o módulo não funciona. Depois, "Conectar banco" abre o widget d
   dinheiro seu voltando de um investimento;
 - **caixa de cada mês**: no Início, ao escolher um mês, "Caixa em <mês>" mostra com quanto o mês começou, quanto
   tinha depois do salário, o menor saldo e o fim do mês;
+- **Custo mensal** (aba própria, ou `get_monthly_cost`): quanto custa um mês, além do caixa. Soma as contas fixas
+  (recorrências; parcelas de um plano que você renova, marcadas como gasto fixo no lançamento), as outras parcelas
+  do mês, as compras que valem por vários meses diluídas por eles (uma assinatura anual paga à vista, um curso de
+  dois anos, até pago em dólar fora do app) e a média do dia a dia; mostra também quanto sobra da renda recorrente;
 - **Reimportar tudo** (aba Open Finance → Como funciona, ou `reimport_open_finance`): apaga o que veio do Open
   Finance e lê o histórico de novo, para quem conectou o banco antes de configurar o app.
 

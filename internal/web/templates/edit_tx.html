@@ -29,6 +29,22 @@
       <a class="btn ghost" href="{{.Back}}">Cancelar</a>
     </div>
   </form>
+  {{if and (not .IsIncome) (not .Tx.RecurrenceID)}}
+  <div class="tx-extra card-actions">
+    <form method="post" action="/lancamentos/{{.Tx.ID}}/fixo">
+      <input type="hidden" name="fixed" value="{{if .Tx.Fixed}}0{{else}}1{{end}}"><input type="hidden" name="back" value="{{.Back}}">
+      <button class="btn ghost" title="Conta que se paga todo mês, mesmo em parcelas (um plano anual em 12x): sai do orçamento do dia a dia">{{if .Tx.Fixed}}Deixar de ser gasto fixo{{else}}Marcar como gasto fixo{{end}}{{if gt .Tx.InstallmentOf 1}} (todas as parcelas){{end}}</button>
+    </form>
+    {{if le .Tx.InstallmentOf 1}}
+    <form method="post" action="/custo-mensal/diluir" class="tx-extra">
+      <input type="hidden" name="tx_id" value="{{.Tx.ID}}">
+      <label>Diluir no custo mensal em <input type="number" name="months" min="2" max="120" value="{{with .Spread}}{{.Months}}{{else}}12{{end}}" aria-label="Meses"> meses</label>
+      <button class="btn ghost">{{if .Spread}}Salvar{{else}}Diluir{{end}}</button>
+    </form>
+    {{with .Spread}}<p class="hint">Diluída de {{.Start.Label}} a {{.Last.Label}} ({{brl .Monthly}} por mês) em <a href="/custo-mensal?mes={{.Start}}#diluidas">Custo mensal</a>.</p>{{end}}
+    {{end}}
+  </div>
+  {{end}}
   <form method="post" action="/lancamentos/{{.Tx.ID}}/excluir" data-confirm="Excluir este lançamento?" class="card-actions">
     <input type="hidden" name="back" value="{{.Back}}">
     <button class="btn ghost danger">Excluir lançamento</button>

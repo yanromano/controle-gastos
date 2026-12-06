@@ -43,6 +43,7 @@ func TestParityToolAnnotations(t *testing.T) {
 		"list_categories": "readOnly", "add_category": "idempotent", "rename_category": "idempotent",
 		"delete_category": "destructive", "set_category_budget": "idempotent", "forget_category": "destructive",
 		"get_budget": "readOnly", "set_budget": "idempotent", "get_networth_history": "readOnly",
+		"get_monthly_cost": "readOnly", "spread_purchase": "idempotent", "delete_spread_purchase": "destructive", "set_fixed_expense": "idempotent",
 	}
 	for name, w := range want {
 		if got, ok := kind[name]; !ok {

@@ -58,6 +58,17 @@ func (t *tools) register(s *mcp.Server) {
 		Description: "Recorrências (receitas/gastos que se repetem) com periodicidade, término e próximos meses. pending=true são sugestões (parcelas de financiamento novo) ainda não adicionadas."}, t.listRecurrences)
 	addTool(s, &mcp.Tool{Name: "list_debts", Annotations: readOnly,
 		Description: "Dívidas e financiamentos com saldo atual, pagamentos e, para SAC/Price, parcelas pagas e juros restantes."}, t.listDebts)
+	addTool(s, &mcp.Tool{Name: "get_monthly_cost", Annotations: readOnly,
+		Description: "Custo mensal estimado de um mês (aba Custo mensal): fixos (recorrências pelo equivalente mensal, parcelas marcadas como gasto fixo, pagamentos de dívida), as outras parcelas do mês, a parte do mês das compras diluídas (assinatura anual paga à vista, curso de dois anos) e a média do dia a dia dos meses fechados antes; mais a renda recorrente e o que sobra."},
+		t.getMonthlyCost)
+	addTool(s, &mcp.Tool{Name: "spread_purchase", Annotations: idempotent,
+		Description: "Dilui uma compra que vale por vários meses no custo mensal: um gasto lançado (transaction_id) ou uma compra paga fora do app (description + amount, em outra moeda com currency). Ela sai do dia a dia e cada mês coberto leva a sua parte. Não muda o caixa nem a fatura."},
+		t.spreadPurchase)
+	addTool(s, &mcp.Tool{Name: "delete_spread_purchase", Annotations: destructive,
+		Description: "Para de diluir uma compra (id de get_monthly_cost spread_items); o lançamento, se houver, continua."}, t.deleteSpread)
+	addTool(s, &mcp.Tool{Name: "set_fixed_expense", Annotations: idempotent,
+		Description: "Marca um gasto como fixo (ou não): uma conta que se paga todo mês mesmo quando vem em parcelas, como um plano anual em 12x. Numa parcela, vale para todas as parcelas da mesma compra. Gasto fixo sai do orçamento e da média do dia a dia. Para a conta continuar depois da última parcela, crie a recorrência com save_recurrence."},
+		t.setFixedExpense)
 	addTool(s, &mcp.Tool{Name: "get_budget", Annotations: readOnly,
 		Description: "Orçamento da carteira, em compras (não em caixa): meta mensal das compras do dia a dia (sem contas fixas, recorrências, dívidas e as categorias fora do orçamento, como Reforma: list_categories in_budget), cada compra na data em que foi feita (cartão antes da fatura; parcelada pelo valor total no dia da compra), quanto já foi comprado e quanto resta, a cota fixa da semana de segunda a domingo (meta × 12 ÷ 52), a projeção do mês e as compras de cada dia do mês (daily_brl)."}, t.getBudget)
 	addTool(s, &mcp.Tool{Name: "get_limits", Annotations: readOnly,

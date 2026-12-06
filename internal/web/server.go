@@ -92,7 +92,7 @@ func New(ctx context.Context, a *app.App, cfg Config, mcp http.Handler) (*Server
 		}
 		s.google = g
 	}
-	pages := []string{"dashboard", "list", "recurrences", "debts", "profile", "edit_tx", "login", "privacy", "terms", "pending", "admin", "guide", "cards", "statement", "trust", "investments", "networth"}
+	pages := []string{"dashboard", "list", "recurrences", "debts", "profile", "edit_tx", "login", "privacy", "terms", "pending", "admin", "guide", "cards", "statement", "trust", "investments", "networth", "monthly_cost"}
 	for _, p := range pages {
 		t, err := template.New("layout.html").Funcs(funcs).ParseFS(templateFS, "templates/layout.html", "templates/partials.html", "templates/"+p+".html")
 		if err != nil {
@@ -161,6 +161,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /cartoes/{id}/fatura", s.setStatementTotal)
 	mux.HandleFunc("POST /lancamentos/{id}/parcelas/excluir", s.deleteInstallments)
 	mux.HandleFunc("POST /lancamentos/{id}/categoria", s.recategorize)
+	mux.HandleFunc("POST /lancamentos/{id}/fixo", s.setFixed)
+	mux.HandleFunc("GET /custo-mensal", s.monthlyCostPage)
+	mux.HandleFunc("POST /custo-mensal/diluir", s.saveSpread)
+	mux.HandleFunc("POST /custo-mensal/diluidas/{id}/excluir", s.deleteSpread)
 
 	mux.HandleFunc("GET /perfil", s.profilePage(tabAccount))
 	mux.HandleFunc("GET /perfil/preferencias", s.profilePage(tabPrefs))
@@ -320,6 +324,8 @@ func sectionOf(name string, income bool) string {
 		return "inicio"
 	case "debts":
 		return "dividas"
+	case "monthly_cost":
+		return "custo"
 	case "investments", "networth":
 		return "investimentos"
 	case "list", "recurrences", "edit_tx":

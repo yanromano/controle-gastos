@@ -51,9 +51,19 @@ type ForecastBase struct {
 // returns their average. ok is false with fewer than MinForecastMonths
 // months that had any variable spending.
 func Baselines(entries []Entry, today time.Time, window int) (ForecastBase, bool) {
-	cur := MonthOf(today)
+	return BaselinesOf(entries, MonthOf(today), window, Entry.Variable)
+}
+
+// BaselinesOf is Baselines over the spending keep accepts, sampling the
+// window months before cur.
+func BaselinesOf(entries []Entry, cur Month, window int, keep func(Entry) bool) (ForecastBase, bool) {
 	from := cur.Add(-window)
-	by := VariableByMonth(entries, from, cur.Add(-1))
+	by := map[Month]int64{}
+	for _, e := range entries {
+		if m := e.Month(); keep(e) && m >= from && m < cur {
+			by[m] += e.Amount
+		}
+	}
 	var fb ForecastBase
 	var total int64
 	for m := from; m < cur; m++ {

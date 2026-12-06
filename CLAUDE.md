@@ -158,6 +158,18 @@ day: `Low`/`LowDate`, the largest "Salário" income (`Pay`, `PayDate`) and `Afte
 Moved = Closing), shown as "Caixa em <mês>" in the home Caixa block, an "Entre contas" column in the flow table, and in
 `get_overview`'s `monthly_flow`.
 
+Custo mensal (`/custo-mensal`, `get_monthly_cost`; `finance.ComputeMonthCost`, `internal/app/monthlycost.go`) is what a
+month of life costs, apart from the cash: Fixos (active expense recurrences at `MonthlyEquivalent`, parcels marked
+fixed, loan payments without a recurrence) + Parcelas (the other parcels whose `Month()` is the month) + Diluídas
+(`spread_costs`, `finance.Spread`: a purchase covering several months, a transaction or one paid outside the app in
+any currency, each covered month taking `Share`, the first one the rounding; deleting the transaction deletes the
+spread; it never touches cash, fatura or budget) + the day-to-day average (`BaselinesOf` over `ForecastWindow` closed
+months before min(month, today's): `Variable()` minus parcels, spread purchases and charges named like an active
+expense recurrence, i.e. bills imported before their recurrence). `SetFixed` (`set_fixed_expense`, "Marcar como gasto
+fixo" on the edit page) marks an expense and, for a parcel, every parcel of the purchase: its installment group, or for
+bank parcels (one row each, no group) the same card, value, number of parcels and `ParcelBase` description whose first
+parcel falls on the same fatura. Reimporting the Open Finance history loses both marks.
+
 Binance (`internal/app/binance.go`, client in `binance_client.go`) is read-only crypto balances, per wallet, no admin
 gate: the wallet saves one API key (`binance_accounts`, secret sealed with `APP_DATA_KEY`), refused unless Binance's
 `apiRestrictions` shows nothing but reading (`checkReadOnly`, rechecked on every refresh; a key that gains a write

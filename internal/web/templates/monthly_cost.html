@@ -1,0 +1,132 @@
+{{define "content"}}
+<div class="page-head">
+  <div><h1>Custo mensal</h1>
+    <p class="muted">Quanto custa um mês: contas fixas, parcelas, compras de vários meses diluídas pelos meses que cobrem e o gasto do dia a dia.</p></div>
+  {{template "month-nav" (dict "Base" "/custo-mensal" "Month" .Month "Current" .Current)}}
+</div>
+
+<section class="kpis three">
+  <article class="kpi">
+    <span class="kpi-label">Custo de {{.Month.Label}}</span>
+    <strong class="kpi-value negc">{{brl .Cost.Total}}</strong>
+    <span class="kpi-sub">fixos {{brl .Cost.FixedTotal}} · parcelas {{brl .Cost.ParcTotal}} · diluídas {{brl .Cost.SpreadTot}} · dia a dia {{if .Cost.DailyOK}}{{brl .Cost.Daily.Average}}{{else}}sem histórico{{end}}</span>
+  </article>
+  <article class="kpi">
+    <span class="kpi-label">Renda recorrente</span>
+    <strong class="kpi-value pos">{{brl .Cost.Income}}</strong>
+    <span class="kpi-sub">{{if .Cost.Income}}receitas de Recorrentes no mês{{else}}cadastre o salário em <a href="/recorrentes?tipo=income">Recorrentes</a>{{end}}</span>
+  </article>
+  <article class="kpi">
+    <span class="kpi-label">Sobra</span>
+    <strong class="kpi-value {{if lt .Cost.Left 0}}neg{{else}}pos{{end}}">{{brl .Cost.Left}}</strong>
+    <span class="kpi-sub">renda recorrente menos o custo</span>
+  </article>
+</section>
+
+<article class="card" id="fixos">
+  <div class="card-head"><h2>Fixos <span class="muted">{{brl .Cost.FixedTotal}}</span></h2><a class="link" href="/recorrentes?tipo=expense">Recorrentes</a></div>
+  {{if .Cost.Fixed}}
+  <div class="table-scroll">
+  <table class="grid">
+    <thead><tr><th>Item</th><th class="num">No mês</th><th>Até</th><th></th></tr></thead>
+    <tbody>
+    {{range .Cost.Fixed}}
+      <tr>
+        <td><strong>{{.Name}}</strong><br><small class="muted">{{.Category}} · {{if eq .Kind "recorrente"}}recorrente{{else if eq .Kind "parcela"}}parcela {{.N}}/{{.Of}}, gasto fixo{{else}}financiamento{{end}}</small></td>
+        <td class="num">{{brl .Amount}}</td>
+        <td>{{if .Until}}{{.Until.Label}}{{else}}—{{end}}</td>
+        <td class="actions">
+          {{if eq .Kind "parcela"}}<form method="post" action="/lancamentos/{{.ID}}/fixo"><input type="hidden" name="fixed" value="0"><input type="hidden" name="back" value="{{$.Back}}"><button class="btn ghost small" title="Todas as parcelas voltam para Parcelas">Não é fixo</button></form>
+          {{else if eq .Kind "recorrente"}}<a class="btn ghost small" href="/recorrentes?tipo=expense&editar={{.ID}}#form">Editar</a>{{end}}
+        </td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  </div>
+  {{else}}<p class="empty">Nenhum gasto fixo neste mês. Cadastre as contas fixas em <a href="/recorrentes?tipo=expense">Recorrentes</a>.</p>{{end}}
+</article>
+
+<article class="card" id="parcelas">
+  <div class="card-head"><h2>Parcelas <span class="muted">{{brl .Cost.ParcTotal}}</span></h2></div>
+  {{if .Cost.Parcels}}
+  <p class="hint">Compras parceladas que caem neste mês. Um plano pago em parcelas que você vai renovar (academia, clube, curso) é um gasto fixo: marque e todas as parcelas passam para Fixos.</p>
+  <div class="table-scroll">
+  <table class="grid">
+    <thead><tr><th>Compra</th><th class="num">Parcela</th><th>Última</th><th></th></tr></thead>
+    <tbody>
+    {{range .Cost.Parcels}}
+      <tr>
+        <td><strong>{{.Name}}</strong><br><small class="muted">{{.Category}} · {{.N}}/{{.Of}}</small></td>
+        <td class="num">{{brl .Amount}}</td>
+        <td>{{.Until.Label}}</td>
+        <td class="actions"><form method="post" action="/lancamentos/{{.ID}}/fixo"><input type="hidden" name="fixed" value="1"><input type="hidden" name="back" value="{{$.Back}}"><button class="btn ghost small">É fixo</button></form></td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  </div>
+  {{else}}<p class="empty">Nenhuma parcela neste mês.</p>{{end}}
+</article>
+
+<article class="card" id="diluidas">
+  <div class="card-head"><h2>Diluídas <span class="muted">{{brl .Cost.SpreadTot}}</span></h2></div>
+  <p class="hint">Uma compra que vale por vários meses (assinatura anual paga à vista, curso de dois anos) entra aqui dividida pelos meses que cobre, e sai do dia a dia. Para uma compra lançada no app, abra o lançamento e use “Diluir no custo mensal”.</p>
+  {{if .Spreads}}
+  <div class="table-scroll">
+  <table class="grid">
+    <thead><tr><th>Compra</th><th class="num">Valor</th><th>Meses</th><th class="num">Em {{.Month.Label}}</th><th></th></tr></thead>
+    <tbody>
+    {{range .Spreads}}{{$share := .Share $.Month}}
+      <tr class="{{if not $share}}inactive{{end}}">
+        <td><strong>{{.Description}}</strong>{{if not .TxID}}<br><small class="muted">paga fora do app</small>{{end}}</td>
+        <td class="num">{{if .Foreign}}<small class="muted">{{.Currency}} {{money .OrigAmount}}</small><br>{{end}}{{brl .Amount}}</td>
+        <td>
+          <form method="post" action="/custo-mensal/diluir" class="spread-edit">
+            <input type="hidden" name="id" value="{{.ID}}">
+            <input type="number" name="months" min="2" max="120" value="{{.Months}}" aria-label="Meses"> meses desde
+            <input type="month" name="start" value="{{.Start}}" aria-label="Primeiro mês">
+            <button class="btn ghost small">Salvar</button>
+          </form>
+          <small class="muted">{{.Start.Label}} a {{.Last.Label}} · {{brl .Monthly}} por mês</small>
+        </td>
+        <td class="num">{{if $share}}{{brl $share}}{{else}}—{{end}}</td>
+        <td class="actions">
+          <form method="post" action="/custo-mensal/diluidas/{{.ID}}/excluir" data-confirm="Parar de diluir &quot;{{.Description}}&quot;?{{if .TxID}} O lançamento continua.{{end}}">
+            <input type="hidden" name="back" value="{{$.Back}}">
+            <button class="btn ghost small danger" aria-label="Parar de diluir">✕</button>
+          </form>
+        </td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  </div>
+  {{end}}
+  <details class="spread-new" {{if not .Spreads}}open{{end}}>
+    <summary>Diluir uma compra feita fora do app</summary>
+    <form method="post" action="/custo-mensal/diluir" class="form">
+      <label>Descrição<input name="description" required placeholder="Curso, anuidade…"></label>
+      <div class="row">
+        <label>Valor<input name="amount" inputmode="decimal" placeholder="0,00" required data-money></label>
+        <label>Meses<input type="number" name="months" min="2" max="120" value="12" required></label>
+      </div>
+      {{template "currency-fields" (dict "Cur" "" "Rate" 0.0)}}
+      <label>Primeiro mês<input type="month" name="start" value="{{.Month}}"></label>
+      <div class="card-actions"><button class="btn primary">Diluir</button></div>
+    </form>
+  </details>
+</article>
+
+<article class="card" id="dia-a-dia">
+  <div class="card-head"><h2>Dia a dia <span class="muted">{{if .Cost.DailyOK}}{{brl .Cost.Daily.Average}}{{end}}</span></h2></div>
+  {{if .Cost.DailyOK}}
+  <p class="hint">Média dos meses fechados antes de {{if lt .Month .Current}}{{.Month.Label}}{{else}}{{.Current.Label}}{{end}}, de {{brl .Cost.Daily.Min}} a {{brl .Cost.Daily.Max}}. Ficam de fora as parcelas, as compras diluídas, os gastos fixos e as cobranças com o nome de uma recorrência.</p>
+  <table class="grid">
+    <tbody>
+    {{range $i, $m := .Cost.Daily.Months}}<tr><td>{{$m.Label}}</td><td class="num">{{brl (index $.Cost.Daily.Samples $i)}}</td></tr>{{end}}
+    </tbody>
+  </table>
+  {{else}}<p class="empty">Precisa de pelo menos 3 meses com gastos para estimar o dia a dia.</p>{{end}}
+</article>
+{{end}}

@@ -707,8 +707,16 @@ func (s *Server) editTxPage(w http.ResponseWriter, r *http.Request) {
 			rec = &rr
 		}
 	}
+	var spread *finance.Spread
+	if spreads, err := svcOf(r).Spreads(); err == nil {
+		for i := range spreads {
+			if spreads[i].TxID == tx.ID {
+				spread = &spreads[i]
+			}
+		}
+	}
 	s.render(w, r, "edit_tx", page{
-		"Title": "Editar lançamento", "Tx": tx, "Categories": cats, "Debts": debts, "Rec": rec, "Cards": activeCards(r),
+		"Title": "Editar lançamento", "Tx": tx, "Categories": cats, "Debts": debts, "Rec": rec, "Cards": activeCards(r), "Spread": spread,
 		"IsIncome": tx.Kind == finance.Income,
 		"Back":     localBack(r.URL.Query().Get("back"), kindPath(tx.Kind)+"?mes="+finance.MonthOf(tx.Date).String()),
 	})

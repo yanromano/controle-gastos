@@ -20,6 +20,7 @@
       <a href="/" {{if eq .Section "inicio"}}class="on"{{end}}>Início</a>
       <a href="/gastos" {{if eq .Section "gastos"}}class="on"{{end}}>Gastos{{with .PendingRecs}} <span class="badge" title="{{.}} sugestão(ões) em Recorrentes">{{.}}</span>{{end}}</a>
       <a href="/receitas" {{if eq .Section "receitas"}}class="on"{{end}}>Receitas</a>
+      <a href="/custo-mensal" {{if eq .Section "custo"}}class="on"{{end}}>Custo mensal</a>
       <a href="/dividas" {{if eq .Section "dividas"}}class="on"{{end}}>Dívidas</a>
       {{if .InvestOn}}<a href="/investimentos" {{if eq .Section "investimentos"}}class="on"{{end}}>Investimentos</a>{{end}}
     </nav>
