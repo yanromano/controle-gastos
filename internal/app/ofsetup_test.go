@@ -839,6 +839,15 @@ func TestOwnTransfersMoveTheCash(t *testing.T) {
 			}
 		}
 	}
+	// an old transfer, months before the last sync, skipped by an older
+	// version: the account's whole history is read, so it comes in too
+	f.txs["acc-nu"] = append(f.txs["acc-nu"], ofTx("own0", "2026-07-03", "DEBIT", -2000, "Transferência enviada|MARIA EXEMPLO SOUZA"))
+	if _, err := s.st.SaveOpenFinanceSync(nil, []db.OFSeen{{ID: ofExternalPrefix + "own0"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := s.SyncOpenFinance(); err != nil || res.Imported != 1 {
+		t.Fatalf("old transfer: %+v %v", res, err)
+	}
 	// no recurrence is suggested from the moves
 	if sugs, _ := s.Suggestions(); len(sugs) != 0 {
 		for _, g := range sugs {

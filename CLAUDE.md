@@ -149,7 +149,7 @@ the bank's bill with the app line by line. A card credit refunding a charge of t
 cancels it: neither counts, and a charge imported before is deleted once (`ofRefundKey`; only rows imported from
 the bank). A refund on another bill leaves the purchase. Money between the holder's own accounts (`isOwnTransfer`)
 comes in as the system category "Entre contas suas" (`finance.TransferCategory`, both kinds; `ofTransferKey` reads
-again, once, the ones an older version only skipped): `Entry.Transfer()` moves the cash but stays out of income,
+again, once, the ones an older version only skipped; every sync reads each bank account's whole history for that): `Entry.Transfer()` moves the cash but stays out of income,
 spending, budget, forecast, category reports, list totals and recurrence suggestions, and is never a duplicate twin.
 Both sides of a transfer between two connected accounts cancel out; one from an account outside the cash (or an
 investment of the person coming back, recategorized by hand) changes the cash. `MonthlyFlow` walks each month day by

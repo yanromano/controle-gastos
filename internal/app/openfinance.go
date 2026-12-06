@@ -553,6 +553,14 @@ func (s *Service) ofRows(it db.OpenFinanceItem, bills map[string]ofBillInfo) (st
 			return it.ImportFrom // a bank added to the connection: its whole history
 		}
 		since := from
+		if !strings.EqualFold(a.Type, "CREDIT") {
+			// an account's whole history: the cash of every past month is
+			// rebuilt from today's balance back through each movement, so a
+			// movement read late (a transfer between own accounts, once
+			// only skipped) must come in whatever its date (seen ones are
+			// skipped cheaply)
+			return it.ImportFrom
+		}
 		if strings.EqualFold(a.Type, "CREDIT") && len(bills) > 0 {
 			// the bank's bills place every purchase on its fatura: read the
 			// whole card history, so purchases imported before move too
