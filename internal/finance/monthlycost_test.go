@@ -62,3 +62,36 @@ func TestMonthCostEstimate(t *testing.T) {
 		t.Fatalf("parcel base")
 	}
 }
+
+// Recurrences made from the history start after the last charge: the month
+// before still counts what was charged under their name, and a bank's text
+// for the same bill never enters the day to day.
+func TestMonthCostBeforeTheRecurrence(t *testing.T) {
+	recs := []Recurrence{
+		{ID: 1, Kind: Expense, Description: "Assinatura Exemplo", Amount: 100000, Interval: 1, Start: m("2027-01"), Active: true},
+		{ID: 2, Kind: Income, Description: "TRANSF SALDO C/SAL P/CC", Amount: 500000, Interval: 1, Start: m("2027-01"), Active: true},
+		{ID: 3, Kind: Expense, Description: "Fulano de Tal", Amount: 150000, Interval: 1, Start: m("2026-12"), Active: true},
+	}
+	es := []Entry{
+		{ID: 1, Kind: Expense, Date: d("2026-12-04"), Amount: 99000, Description: "Assinatura Exemplo"},
+		{ID: 2, Kind: Income, Date: d("2026-12-04"), Amount: 500000, Description: "TRANSF SALDO C/SAL P/CC - BCO 1 - DOCTO: 9"},
+		{ID: 3, Kind: Income, Date: d("2026-12-20"), Amount: 7000, Description: "Reembolso"},
+	}
+	for _, mo := range []string{"2026-09", "2026-10", "2026-11"} {
+		es = append(es, Entry{Kind: Expense, Date: m(mo).Day(9), Amount: 150000, Description: "Transferência enviada pelo Pix|FULANO DE TAL"},
+			Entry{Kind: Expense, Date: m(mo).Day(10), Amount: 200000, Description: "Mercado"})
+	}
+	c := ComputeMonthCost(m("2026-12"), m("2026-12"), es, recs, nil, 6)
+	if c.Income != 500000 {
+		t.Fatalf("income before the salary recurrence starts: %d", c.Income)
+	}
+	if c.FixedTotal != 99000+150000 || len(c.Fixed) != 2 {
+		t.Fatalf("fixed %+v", c.Fixed)
+	}
+	if !c.DailyOK || c.Daily.Average != 200000 {
+		t.Fatalf("the Pix to the bill counted in the day to day: %+v", c.Daily)
+	}
+	if c2 := ComputeMonthCost(m("2027-01"), m("2026-12"), es, recs, nil, 6); c2.Income != 500000 || c2.FixedTotal != 100000+150000 {
+		t.Fatalf("january: income %d fixed %d", c2.Income, c2.FixedTotal)
+	}
+}

@@ -99,6 +99,24 @@ func ParcelBase(desc string) string {
 	return strings.TrimSpace(parcelSuffix.ReplaceAllString(desc, ""))
 }
 
+// BillName is how a recurrence's name and a bank's text are compared: the
+// other side of a transfer ("Transferência enviada pelo Pix|Fulano" →
+// "fulano"), lower case, trimmed.
+func BillName(desc string) string {
+	if _, after, ok := strings.Cut(desc, "|"); ok && strings.TrimSpace(after) != "" {
+		desc = after
+	}
+	return strings.ToLower(strings.Join(strings.Fields(desc), " "))
+}
+
+// IsBill reports whether an entry's text is the bill named name (a
+// recurrence's description): the same, or followed by the bank's details
+// ("TRANSF SALDO C/SAL P/CC - DOCTO: 123").
+func IsBill(desc, name string) bool {
+	d, n := BillName(desc), BillName(name)
+	return n != "" && (d == n || strings.HasPrefix(d, n+" - "))
+}
+
 // ComputeMonthCost builds the monthly cost of month m. entries are the real
 // transactions (projected ones are ignored, recurrences come from recs);
 // the day-to-day average samples the window closed months before ref.
@@ -114,16 +132,33 @@ func ComputeMonthCost(m, ref Month, entries []Entry, recs []Recurrence, spreads 
 			c.SpreadTot += v
 		}
 	}
-	recNames := map[string]bool{}
+	var bills []string // active expense recurrences, by name
 	for _, r := range recs {
 		if !r.Active || r.Pending {
 			continue
 		}
 		last, ends := r.LastMonth()
 		if r.Kind == Expense {
-			recNames[strings.ToLower(strings.TrimSpace(r.Description))] = true
+			bills = append(bills, r.Description)
 		}
 		if r.Start > m || (ends && last < m) {
+			// not in the month (it starts later: made from the history
+			// after this month's charge): what was charged under its name
+			var paid int64
+			for _, e := range entries {
+				if e.Kind == r.Kind && !e.Projected && e.RecurrenceID == 0 && e.DebtID == 0 && e.InstallmentOf <= 1 &&
+					!e.Transfer() && e.Month() == m && IsBill(e.Description, r.Description) {
+					paid += e.Amount
+				}
+			}
+			switch {
+			case paid == 0:
+			case r.Kind == Income:
+				c.Income += paid
+			default:
+				c.Fixed = append(c.Fixed, CostLine{Kind: CostRecurrence, ID: r.ID, Name: r.Description, Category: r.Category, Amount: paid})
+				c.FixedTotal += paid
+			}
 			continue
 		}
 		if r.Kind == Income {
@@ -160,9 +195,16 @@ func ComputeMonthCost(m, ref Month, entries []Entry, recs []Recurrence, spreads 
 	// day to day: what is left of the variable spending once the parcels,
 	// the spread purchases and the bills already counted as recurrences
 	// (charges imported before the recurrence existed) are taken out
+	isBill := func(e Entry) bool {
+		for _, b := range bills {
+			if IsBill(e.Description, b) {
+				return true
+			}
+		}
+		return false
+	}
 	c.Daily, c.DailyOK = BaselinesOf(entries, ref, window, func(e Entry) bool {
-		return e.Variable() && !e.Projected && e.InstallmentOf <= 1 && !spreadTx[e.ID] &&
-			!recNames[strings.ToLower(strings.TrimSpace(e.Description))]
+		return e.Variable() && !e.Projected && e.InstallmentOf <= 1 && !spreadTx[e.ID] && !isBill(e)
 	})
 	c.Total = c.FixedTotal + c.ParcTotal + c.SpreadTot
 	if c.DailyOK {

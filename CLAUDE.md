@@ -165,7 +165,9 @@ fixed, loan payments without a recurrence) + Parcelas (the other parcels whose `
 any currency, each covered month taking `Share`, the first one the rounding; deleting the transaction deletes the
 spread; it never touches cash, fatura or budget) + the day-to-day average (`BaselinesOf` over `ForecastWindow` closed
 months before min(month, today's): `Variable()` minus parcels, spread purchases and charges named like an active
-expense recurrence, i.e. bills imported before their recurrence). `SetFixed` (`set_fixed_expense`, "Marcar como gasto
+expense recurrence, i.e. bills imported before their recurrence; `IsBill` compares `BillName`s, the other side of a
+transfer, and allows the bank's " - DOCTO…" tail). A recurrence that does not cover the month (made from the history,
+it starts after the last charge) counts what was charged under its name that month, in Fixos or in the income. `SetFixed` (`set_fixed_expense`, "Marcar como gasto
 fixo" on the edit page) marks an expense and, for a parcel, every parcel of the purchase: its installment group, or for
 bank parcels (one row each, no group) the same card, value, number of parcels and `ParcelBase` description whose first
 parcel falls on the same fatura. Reimporting the Open Finance history loses both marks.
