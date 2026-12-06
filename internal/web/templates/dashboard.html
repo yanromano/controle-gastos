@@ -98,6 +98,18 @@
     {{if .InvestOn}}<span class="kpi-sub"><a class="link" href="/investimentos">{{if .NonCash}}Patrimônio {{brl .Patrimony}} →{{else}}Investimentos →{{end}}</a></span>{{end}}
   </article>
 </div>
+{{with .SelFlow}}
+<article class="card month-cash" id="caixa-mes">
+  <div class="card-head"><h3>Caixa em {{.Month.LongLabel}}</h3><span class="muted">{{if .Past}}realizado{{else if .Current}}realizado até hoje, depois previsto{{else}}previsto{{end}}</span></div>
+  <div class="flow-stats">
+    <div><span>Início do mês</span><strong class="{{if neg .Opening}}negc{{end}}">{{brl .Opening}}</strong></div>
+    {{if .HasPay}}<div><span>Depois do salário</span><strong class="{{if neg .AfterPay}}negc{{end}}">{{brl .AfterPay}}</strong><small>{{dm .PayDate}} · salário {{brl .Pay}}</small></div>{{end}}
+    <div><span>Menor saldo</span><strong class="{{if neg .Low}}negc{{end}}">{{brl .Low}}</strong><small>{{if isZeroTime .LowDate}}no início do mês{{else}}{{dm .LowDate}}{{end}}</small></div>
+    <div><span>Fim do mês</span><strong class="{{if neg .Closing}}negc{{end}}">{{brl .Closing}}</strong></div>
+  </div>
+  {{if .Moved}}<p class="hint">Inclui {{brl .Moved}} entre contas suas: mexe no caixa, mas não é receita nem gasto.</p>{{end}}
+</article>
+{{end}}
 </section>
 
 <section class="home-block" aria-labelledby="prox-t">
@@ -188,7 +200,7 @@
       <thead><tr><th>Mês</th><th class="num opt">Saldo inicial</th><th class="num">Entradas</th>
         {{if .Fc.Active}}<th class="num">Fixos e dívidas</th><th class="num">Dia a dia</th><th class="num">Acima da média</th>
         {{else}}<th class="num">Cartão</th><th class="num">Fixos</th><th class="num">Outros</th>{{end}}<th class="num opt">Total saídas</th>
-        <th class="num">Sobra</th><th class="num">Saldo final</th></tr></thead>
+        <th class="num">Sobra</th>{{if .HasMoved}}<th class="num" title="Dinheiro entre contas suas (entrou − saiu): mexe no caixa, não é receita nem gasto">Entre contas</th>{{end}}<th class="num">Saldo final</th></tr></thead>
       <tbody>
       {{range .FlowRows}}
         <tr class="{{if .Past}}past{{end}} {{if .Current}}sel{{end}}" data-when="{{if .Past}}past{{else}}next{{end}}"><td>{{.Month.Label}} <small class="muted">{{if .Past}}realizado{{else if .Current}}atual{{else}}previsto{{end}}</small></td>
@@ -197,12 +209,13 @@
           {{else}}<td class="num">{{brl .Card}}</td><td class="num">{{brl .Fixed}}</td><td class="num">{{brl .Other}}</td>{{end}}
           <td class="num negc opt">{{brl .Out}}</td>
           <td class="num"><span class="pill {{if neg .Net}}warn{{else}}ok{{end}}">{{brl .Net}}</span></td>
+          {{if $.HasMoved}}<td class="num">{{if .Moved}}{{brl .Moved}}{{else}}—{{end}}</td>{{end}}
           <td class="num"><strong class="{{if neg .Closing}}negc{{end}}">{{brl .Closing}}</strong></td></tr>
       {{end}}
       </tbody>
       <tfoot>
-        {{template "flow-total" (dict "Label" (printf "Últimos %d meses" .PastN) "T" .PastTot "When" "past" "Fc" .Fc.Active)}}
-        {{template "flow-total" (dict "Label" (printf "Próximos %d meses" .NextN) "T" .NextTot "When" "next" "Fc" .Fc.Active)}}
+        {{template "flow-total" (dict "Label" (printf "Últimos %d meses" .PastN) "T" .PastTot "When" "past" "Fc" .Fc.Active "Moved" .HasMoved)}}
+        {{template "flow-total" (dict "Label" (printf "Próximos %d meses" .NextN) "T" .NextTot "When" "next" "Fc" .Fc.Active "Moved" .HasMoved)}}
       </tfoot>
     </table>
   </div>
@@ -266,7 +279,7 @@
   {{if .Fc}}<td class="num"><strong>{{brl .T.Committed}}</strong></td><td class="num"><strong>{{brl .T.Daily}}</strong></td><td class="num"><strong>{{brl .T.Above}}</strong></td>
   {{else}}<td class="num"><strong>{{brl .T.Card}}</strong></td><td class="num"><strong>{{brl .T.Fixed}}</strong></td><td class="num"><strong>{{brl .T.Other}}</strong></td>{{end}}
   <td class="num negc opt"><strong>{{brl .T.Out}}</strong></td>
-  <td class="num"><strong class="{{if neg .T.Net}}negc{{end}}">{{brl .T.Net}}</strong></td><td></td></tr>
+  <td class="num"><strong class="{{if neg .T.Net}}negc{{end}}">{{brl .T.Net}}</strong></td>{{if .Moved}}<td class="num"><strong>{{brl .T.Moved}}</strong></td>{{end}}<td></td></tr>
 {{end}}
 
 {{define "scripts"}}

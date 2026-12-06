@@ -1245,3 +1245,9 @@ dialog.dlg h2 { margin: 0 0 8px; font-size: 1.1rem; }
 [data-live-refresh] .btn.is-busy { opacity: .7; cursor: progress; }
 [data-live-refresh] .btn.is-done { color: var(--income); border-color: currentColor; }
 [data-live-refresh] .btn.is-error { color: var(--expense); border-color: currentColor; }
+
+/* the selected month's cash: start, after the salary, lowest, end */
+.month-cash { margin-top: 12px; }
+.month-cash .card-head h3 { margin: 0; font-size: 1rem; }
+.month-cash .flow-stats small { color: var(--muted); font-size: .75rem; }
+.month-cash .flow-stats { margin-bottom: 4px; }

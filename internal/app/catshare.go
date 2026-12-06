@@ -77,7 +77,7 @@ func categoryMonth(es []finance.Entry, kind finance.Kind, sel, cur finance.Month
 	sums := map[string]int64{}
 	months := map[finance.Month]bool{}
 	for _, e := range es {
-		if e.Kind != kind {
+		if e.Kind != kind || e.Transfer() {
 			continue
 		}
 		m := e.Month()

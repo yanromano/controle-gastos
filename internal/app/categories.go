@@ -14,6 +14,9 @@ import (
 var systemCategories = []string{finance.RestCategory, LoanCategory}
 
 func isSystemCategory(c db.Category) bool {
+	if fold(c.Name) == fold(finance.TransferCategory) { // both kinds: money in and out
+		return true
+	}
 	if c.Kind != finance.Expense {
 		return false
 	}

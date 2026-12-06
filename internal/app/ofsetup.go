@@ -518,7 +518,7 @@ func (s *Service) SuggestRecurrences() (int, error) {
 	var order []string
 	for _, e := range txs {
 		if e.ID == 0 || e.Projected || e.StatementRest || e.RecurrenceID != 0 || e.InstallmentOf > 0 || e.DebtID != 0 ||
-			e.Date.Before(from) || e.Date.After(today) || isBillTotal(e.Category) || isIOF(e.Description) {
+			e.Date.Before(from) || e.Date.After(today) || isBillTotal(e.Category) || isIOF(e.Description) || e.Transfer() {
 			continue
 		}
 		k := recKey(e.Description)

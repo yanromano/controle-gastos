@@ -178,3 +178,42 @@ func TestEntryGroup(t *testing.T) {
 		}
 	}
 }
+
+// A month's cash day by day: where it starts, the balance once the salary is
+// in, the lowest day and the end; money between own accounts moves the cash
+// but is neither income nor spending.
+func TestMonthCash(t *testing.T) {
+	snap := Snapshot{Date: d("2026-11-30"), Amount: 300000, Set: true}
+	es := []Entry{
+		{ID: 1, Kind: Expense, Date: d("2026-11-02"), Amount: 50000, Category: "Mercado"},
+		{ID: 2, Kind: Income, Date: d("2026-11-06"), Amount: 600000, Category: SalaryCategory},
+		{ID: 3, Kind: Income, Date: d("2026-11-28"), Amount: 300000, Category: SalaryCategory}, // the 13th: smaller
+		{ID: 4, Kind: Expense, Date: d("2026-10-20"), Amount: 700000, Category: "Compras", Payment: Credit,
+			CardID: 1, Statement: m("2026-11"), CashDate: d("2026-11-11")},
+		{ID: 5, Kind: Income, Date: d("2026-11-09"), Amount: 170000, Category: TransferCategory}, // from an account outside the cash
+		{ID: 6, Kind: Expense, Date: d("2026-11-20"), Amount: 20000, Category: TransferCategory}, // to an account outside it
+	}
+	fm := MonthlyFlow(es, snap, d("2026-12-06"), m("2026-11"), m("2026-11"))[0]
+	// opening = 3000 at the end - 6000 - 3000 + 500 + 7000 - 1700 + 200 = 0
+	if fm.Opening != 0 || fm.Closing != 300000 {
+		t.Fatalf("opening %d closing %d", fm.Opening, fm.Closing)
+	}
+	if fm.In != 900000 || fm.Out != 750000 || fm.Moved != 150000 || fm.Opening+fm.In-fm.Out+fm.Moved != fm.Closing {
+		t.Fatalf("in %d out %d moved %d", fm.In, fm.Out, fm.Moved)
+	}
+	if !fm.HasPay() || fm.Pay != 600000 || !fm.PayDate.Equal(d("2026-11-06")) || fm.AfterPay != 550000 {
+		t.Fatalf("after the salary: %d on %v, cash %d", fm.Pay, fm.PayDate, fm.AfterPay)
+	}
+	// day by day: -500 (2nd), 5500 (salary, 6th), 7200, 200 (fatura, 11th),
+	// 0, 3000: the lowest is the 2nd
+	if fm.Low != -50000 || !fm.LowDate.Equal(d("2026-11-02")) {
+		t.Fatalf("low %d on %v", fm.Low, fm.LowDate)
+	}
+	// the summary of the month leaves the moves out
+	if s := Summarize(es, m("2026-11"), m("2026-11"))[0]; s.Income != 900000 || s.Expense != 750000 {
+		t.Fatalf("summary: %+v", s)
+	}
+	if e := es[5]; e.Variable() {
+		t.Fatal("a move is not day-to-day spending")
+	}
+}

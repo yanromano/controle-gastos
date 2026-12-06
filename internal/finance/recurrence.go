@@ -244,6 +244,20 @@ func (e Entry) Group() Bucket {
 	return Other
 }
 
+// TransferCategory is the category of money moving between the person's own
+// accounts (another bank, an investment coming back): it moves the cash but
+// is neither income nor spending. Found by name, like RestCategory.
+const TransferCategory = "Entre contas suas"
+
+// SalaryCategory is the income category the app gives pay (Open Finance
+// import); the month's cash "after the salary" is read after its largest one.
+const SalaryCategory = "Salário"
+
+// Transfer reports whether the entry only moves money between the person's
+// own accounts: it counts in the cash balance, never in income, spending,
+// budget or category totals.
+func (e Entry) Transfer() bool { return e.Category == TransferCategory }
+
 // Signed returns +amount for income and -amount for expense.
 func (e Entry) Signed() int64 {
 	if e.Kind == Income {

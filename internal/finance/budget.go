@@ -171,7 +171,7 @@ func ComputeBudgetBreakdown(entries []Entry, m Month, today time.Time) BudgetBre
 	var b BudgetBreakdown
 	idx := map[string]int{}
 	for _, e := range entries {
-		if e.Kind != Expense || e.Projected || e.Forecast || MonthOf(e.Date) != m || DateOnly(e.Date).After(today) {
+		if e.Kind != Expense || e.Projected || e.Forecast || e.Transfer() || MonthOf(e.Date) != m || DateOnly(e.Date).After(today) {
 			continue
 		}
 		switch {

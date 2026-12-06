@@ -140,6 +140,31 @@ func TestToolsRoundTrip(t *testing.T) {
 		t.Fatalf("overview: %+v", ov)
 	}
 
+	// money from another account of the person: in the cash, not in income;
+	// the month tells the cash after the salary and its lowest day
+	call(t, cs, "add_transactions", map[string]any{"items": []any{
+		map[string]any{"kind": "income", "date": "2026-11-12", "amount": 1000, "category": "Entre contas suas", "create_category": true, "description": "Do outro banco"},
+		map[string]any{"kind": "income", "date": "2026-11-06", "amount": 2000, "category": "Salário", "create_category": true},
+	}}, nil, false)
+	call(t, cs, "get_overview", map[string]any{}, &ov, false)
+	if ov.Income.Cents != 700000 {
+		t.Fatalf("income without the move: %+v", ov.Income)
+	}
+	var nov *flowMonthOut
+	for i := range ov.Flow {
+		if ov.Flow[i].Month == "2026-11" {
+			nov = &ov.Flow[i]
+		}
+	}
+	if nov == nil || nov.Moved == nil || nov.Moved.Cents != 100000 || nov.AfterSalary == nil || nov.SalaryDate != "2026-11-06" || nov.Salary.Cents != 200000 {
+		t.Fatalf("november flow: %+v", nov)
+	}
+	var lst listTxOut
+	call(t, cs, "list_transactions", map[string]any{"from": "2026-11", "to": "2026-11"}, &lst, false)
+	if lst.Moved != 100000 || lst.Income != 700000 {
+		t.Fatalf("list totals: income %d moved %d", lst.Income, lst.Moved)
+	}
+
 	// history for the 6-month average: Mercado R$ 100 in September and R$ 300 in October
 	call(t, cs, "add_transactions", map[string]any{"items": []any{
 		map[string]any{"kind": "expense", "date": "2026-09-10", "amount": 100, "category": "Mercado", "payment_method": "pix"},

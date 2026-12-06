@@ -22,7 +22,7 @@ const ReformCategory = "Reforma"
 // (not OffBudget) and that is not an estimate itself. Card purchases,
 // installments and undetailed fatura totals all count.
 func (e Entry) Variable() bool {
-	return e.Kind == Expense && !e.Fixed && e.RecurrenceID == 0 && e.DebtID == 0 && !e.Forecast && !e.OffBudget
+	return e.Kind == Expense && !e.Fixed && e.RecurrenceID == 0 && e.DebtID == 0 && !e.Forecast && !e.OffBudget && !e.Transfer()
 }
 
 // VariableByMonth sums the variable spending of each month in [from, to],

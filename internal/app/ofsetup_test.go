@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"controle-gastos/internal/db"
 	"controle-gastos/internal/db/dbtest"
 	"controle-gastos/internal/finance"
 )
@@ -437,9 +438,14 @@ func TestOpenFinanceSecondBank(t *testing.T) {
 	if err := s.SetOpenFinanceBank(it.ID, true); err != nil {
 		t.Fatal(err)
 	}
+	// money from the holder's own account elsewhere: it moves the cash, but
+	// is neither income nor spending
 	res, err := s.SyncOpenFinance()
-	if err != nil || res.Imported != 0 || len(res.Items[0].CashLinked) != 1 {
+	if err != nil || res.Imported != 2 || len(res.Items[0].CashLinked) != 1 {
 		t.Fatalf("first sync: %+v %v", res, err)
+	}
+	if es, _ := s.st.Transactions(d("2026-06-01"), d("2026-12-31")); len(es) != 2 || !es[0].Transfer() || !es[1].Transfer() || es[0].Kind != finance.Income {
+		t.Fatalf("own transfers in as moves: %+v", es)
 	}
 
 	// the salary bank shows up later, with months of history
@@ -460,7 +466,7 @@ func TestOpenFinanceSecondBank(t *testing.T) {
 	// someone else with the holder's surname is not the holder
 	f.txs["acc-brad"] = append(f.txs["acc-brad"], ofTx("dad", "2026-11-20", "DEBIT", -300, "PIX ENVIADO - DES Paulo Souza 20/11 - DOCTO: 77"))
 	res, err = s.SyncOpenFinance()
-	if err != nil || res.Imported != 12 || len(res.Items[0].CashLinked) != 2 || res.Suggested != 1 {
+	if err != nil || res.Imported != 17 || len(res.Items[0].CashLinked) != 2 || res.Suggested != 1 {
 		t.Fatalf("second bank: %+v %v", res, err)
 	}
 	if got := strings.Join(res.Items[0].CashLinked, ";"); got != "Banco Bradesco 0001234-5;Banco Bradesco 0001234-5 · corrente" {
@@ -474,8 +480,12 @@ func TestOpenFinanceSecondBank(t *testing.T) {
 				t.Fatalf("salary: %+v", e)
 			}
 		case strings.HasPrefix(e.Description, "RENTAB"), strings.Contains(e.Description, "Paulo Souza"):
+		case strings.Contains(fold(e.Description), "maria"):
+			if !e.Transfer() || e.Amount != 500000 {
+				t.Fatalf("own transfer not a move: %+v", e)
+			}
 		default:
-			t.Fatalf("only the salaries, the yield and the Pix to someone else come in: %+v", e)
+			t.Fatalf("only the salaries, the yield, the Pix to someone else and the moves come in: %+v", e)
 		}
 	}
 	snap, _ := s.st.LatestSnapshot()
@@ -769,5 +779,72 @@ func TestRefundOnTheSameBill(t *testing.T) {
 		credit("mug-back", "2026-11-11", 30, "Estorno Loja de Canecas", "b-dec"))
 	if res, err = s.SyncOpenFinance(); err != nil || res.Items[0].Imported != 0 || count("Loja de Canecas") != 0 {
 		t.Fatalf("same-sync refund: %+v %v", res.Items, err)
+	}
+}
+
+// Money between the holder's own accounts comes in as "Entre contas suas":
+// it moves the cash (here from an account outside it) but is neither income
+// nor spending; one skipped before that rule comes in once; a salary of the
+// same value is not taken for it.
+func TestOwnTransfersMoveTheCash(t *testing.T) {
+	s := newSvc(t) // today 2026-11-16
+	f := newFakeOF()
+	s.SetOpenFinance(f)
+	f.addItem(s, "item-00000001")
+	owner := "MARIA EXEMPLO SOUZA"
+	f.accounts["item-00000001"] = []OFAccount{{ID: "acc-nu", Type: "BANK", Currency: "BRL", Name: "Nu Pagamentos S.A.", Balance: 1000, Owner: owner}}
+	f.txs["acc-nu"] = []OFTransaction{ofTx("own1", "2026-10-09", "CREDIT", 1500, "Transferência Recebida|MARIA EXEMPLO SOUZA")}
+	it, err := s.LinkOpenFinance("item-00000001", d("2026-06-01"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetOpenFinanceBank(it.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	// an earlier version only skipped it
+	if _, err := s.st.SaveOpenFinanceSync(nil, []db.OFSeen{{ID: ofExternalPrefix + "own1"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := s.SyncOpenFinance(); err != nil || res.Imported != 1 {
+		t.Fatalf("skipped transfer read again: %+v %v", res, err)
+	}
+	if res, err := s.SyncOpenFinance(); err != nil || res.Imported != 0 {
+		t.Fatalf("only once: %+v %v", res, err)
+	}
+	f.txs["acc-nu"] = append(f.txs["acc-nu"], ofTx("own2", "2026-11-07", "CREDIT", 6611.90, "Transferência Recebida|MARIA EXEMPLO SOUZA"))
+	if _, err := s.SyncOpenFinance(); err != nil {
+		t.Fatal(err)
+	}
+	// the salary, a day before and one centavo apart, is no duplicate of it
+	f.txs["acc-nu"] = append(f.txs["acc-nu"], ofTx("sal", "2026-11-06", "CREDIT", 6611.89, "TRANSF SALDO C/SAL P/CC - DOCTO: 1"))
+	if res, err := s.SyncOpenFinance(); err != nil || res.Imported != 1 || res.Items[0].Duplicates != 0 {
+		t.Fatalf("salary: %+v %v", res, err)
+	}
+	o, err := s.Overview(finance.MonthOf(d("2026-11-01")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.Summary.Income != 661189 {
+		t.Fatalf("income counts the salary only: %d", o.Summary.Income)
+	}
+	for _, fm := range o.FlowRows {
+		switch fm.Month.String() {
+		case "2026-10":
+			if fm.In != 0 || fm.Moved != 150000 {
+				t.Fatalf("october: in %d moved %d", fm.In, fm.Moved)
+			}
+		case "2026-11":
+			if fm.In != 661189 || fm.Moved != 661190 || !fm.HasPay() || fm.Opening+fm.In-fm.Out+fm.Moved != fm.Closing {
+				t.Fatalf("november: %+v", fm)
+			}
+		}
+	}
+	// no recurrence is suggested from the moves
+	if sugs, _ := s.Suggestions(); len(sugs) != 0 {
+		for _, g := range sugs {
+			if g.Rec.Category == finance.TransferCategory {
+				t.Fatalf("suggested a move: %+v", g.Rec)
+			}
+		}
 	}
 }

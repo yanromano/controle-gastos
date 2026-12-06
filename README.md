@@ -120,6 +120,11 @@ sem essa chave o módulo não funciona. Depois, "Conectar banco" abre o widget d
   detalhado", então o total do mês bate com a fatura. `list_card_bills` compara banco e app fatura a fatura;
 - estorno no cartão de mesmo valor e na mesma fatura de uma cobrança (compra cancelada, juros que o banco
   perdoou) cancela a cobrança: nenhum dos dois conta;
+- **entre contas suas**: transferência entre contas do titular entra na categoria "Entre contas suas". Mexe no
+  caixa (vindo de uma conta sua fora do app, por exemplo), mas não é receita nem gasto. Use a mesma categoria para
+  dinheiro seu voltando de um investimento;
+- **caixa de cada mês**: no Início, ao escolher um mês, "Caixa em <mês>" mostra com quanto o mês começou, quanto
+  tinha depois do salário, o menor saldo e o fim do mês;
 - **Reimportar tudo** (aba Open Finance → Como funciona, ou `reimport_open_finance`): apaga o que veio do Open
   Finance e lê o histórico de novo, para quem conectou o banco antes de configurar o app.
 

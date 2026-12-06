@@ -174,7 +174,7 @@ func (s *Service) CategoryReport(kind finance.Kind, sel finance.Month) (Category
 	}
 	var ofKind []finance.Entry
 	for _, e := range es {
-		if e.Kind == kind {
+		if e.Kind == kind && !e.Transfer() {
 			ofKind = append(ofKind, e)
 		}
 	}

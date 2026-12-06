@@ -10,7 +10,7 @@
   <article class="kpi">
     <span class="kpi-label">Total do mês</span>
     <strong class="kpi-value {{if .IsIncome}}pos{{else}}negc{{end}}">{{brl .Total}}</strong>
-    <span class="kpi-sub">{{if .Projected}}{{brl .Real}} lançado · {{brl .Projected}} previsto{{else}}tudo lançado{{end}}</span>
+    <span class="kpi-sub">{{if .Projected}}{{brl .Real}} lançado · {{brl .Projected}} previsto{{else}}tudo lançado{{end}}{{if .Moved}} · fora dele {{brl .Moved}} entre contas suas{{end}}</span>
   </article>
   <article class="kpi">
     <span class="kpi-label">vs. {{.Prev.Label}}</span>
@@ -108,7 +108,7 @@
           {{if .StatementRest}}<a class="e-desc e-link" href="/cartoes/{{.CardID}}/fatura?mes={{.Statement}}" title="Abrir a fatura">{{.Description}}</a>
           {{else if .Projected}}<span class="e-desc">{{if .Description}}{{.Description}}{{else}}{{.Category}}{{end}}</span>
           {{else}}<a class="e-desc e-link" href="/lancamentos/{{.ID}}/editar" title="Editar">{{if .Description}}{{.Description}}{{else}}{{.Category}}{{end}}</a>{{end}}
-          <span class="e-meta">{{.Category}}{{if .RecurrenceID}} · <span class="tag">{{if .Projected}}previsto{{else}}recorrente{{end}}</span>{{end}}{{if .StatementRest}} · <span class="tag">valor da fatura</span>{{end}}{{if and (not $.IsIncome) (ne (printf "%s" .Payment) "outro") (not .CardID)}} · {{.Payment.Label}}{{end}}{{template "entry-card" .}}{{if .DebtID}} · <span class="tag">dívida</span>{{end}}{{if and $.Shared .CreatedBy}} · por {{.CreatedBy}}{{end}}</span>
+          <span class="e-meta">{{.Category}}{{if .Transfer}} · <span class="tag" title="Mexe no caixa, mas não conta nas receitas nem nos gastos">fora do total</span>{{end}}{{if .RecurrenceID}} · <span class="tag">{{if .Projected}}previsto{{else}}recorrente{{end}}</span>{{end}}{{if .StatementRest}} · <span class="tag">valor da fatura</span>{{end}}{{if and (not $.IsIncome) (ne (printf "%s" .Payment) "outro") (not .CardID)}} · {{.Payment.Label}}{{end}}{{template "entry-card" .}}{{if .DebtID}} · <span class="tag">dívida</span>{{end}}{{if and $.Shared .CreatedBy}} · por {{.CreatedBy}}{{end}}</span>
         </div>
         <div class="e-amount {{if $.IsIncome}}pos{{else}}negc{{end}}">{{brl .Amount}}{{if .Foreign}}<small class="e-orig" title="Valor lançado e cotação usada">{{origMoney .}}</small>{{end}}</div>
         <div class="e-actions">

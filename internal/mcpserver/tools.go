@@ -199,6 +199,7 @@ type txOut struct {
 	CashDate     string   `json:"cash_date,omitempty" jsonschema:"quando sai do caixa (vencimento da fatura), se diferente da data"`
 	Installment  string   `json:"installment,omitempty" jsonschema:"parcela, ex. 3/10"`
 	Undetailed   bool     `json:"undetailed,omitempty" jsonschema:"parte não detalhada de um valor de fatura informado (set_statement_total); não é um lançamento"`
+	Transfer     bool     `json:"between_own_accounts,omitempty" jsonschema:"categoria Entre contas suas: mexe no caixa, não é receita nem gasto"`
 	Description  string   `json:"description"`
 	Projected    bool     `json:"projected,omitempty" jsonschema:"ocorrência prevista de recorrência, ainda não confirmada"`
 	RecurrenceID int64    `json:"recurrence_id,omitempty"`
@@ -233,6 +234,7 @@ func txOf(e finance.Entry) txOut {
 		o.Installment = itoa(e.InstallmentN) + "/" + itoa(e.InstallmentOf)
 	}
 	o.Undetailed = e.StatementRest
+	o.Transfer = e.Transfer()
 	if e.Foreign() {
 		o.Currency, o.FXRate = e.Currency, e.FXRate
 		o.Original = &moneyIn{Cents: e.OrigAmount, Text: finance.FormatMoney(e.OrigAmount, e.Currency)}
@@ -308,6 +310,14 @@ type flowMonthOut struct {
 	Closing  moneyOut  `json:"closing"`
 	Past     bool      `json:"past,omitempty"`
 	Current  bool      `json:"current,omitempty"`
+	// the month's cash: lowest end-of-day balance, and the balance once the
+	// salary came in; Moved is money between own accounts (in − out)
+	Low         moneyOut  `json:"lowest_cash" jsonschema:"menor saldo de caixa no fim de um dia do mês"`
+	LowDate     string    `json:"lowest_cash_date,omitempty" jsonschema:"dia do menor saldo (ausente: o mês começou no seu menor saldo)"`
+	Salary      *moneyOut `json:"salary,omitempty" jsonschema:"maior salário do mês (categoria Salário)"`
+	SalaryDate  string    `json:"salary_date,omitempty"`
+	AfterSalary *moneyOut `json:"cash_after_salary,omitempty" jsonschema:"caixa no fim do dia em que o salário caiu"`
+	Moved       *moneyOut `json:"between_own_accounts,omitempty" jsonschema:"dinheiro entre contas suas no mês (entrou − saiu): mexe no caixa, não é receita nem gasto; opening + income − expense + este = closing"`
 }
 
 type overviewOut struct {
@@ -334,7 +344,16 @@ type overviewOut struct {
 func flowOut(fm finance.FlowMonth) flowMonthOut {
 	out := flowMonthOut{Month: fm.Month.String(), In: money(fm.In), Out: money(fm.Out), Card: money(fm.Card),
 		Fixed: money(fm.Fixed), Other: money(fm.Other), Opening: money(fm.Opening), Closing: money(fm.Closing),
-		Past: fm.Past, Current: fm.Current}
+		Past: fm.Past, Current: fm.Current, Low: money(fm.Low)}
+	if !fm.LowDate.IsZero() {
+		out.LowDate = iso(fm.LowDate)
+	}
+	if fm.HasPay() {
+		out.Salary, out.SalaryDate, out.AfterSalary = ptr(money(fm.Pay)), iso(fm.PayDate), ptr(money(fm.AfterPay))
+	}
+	if fm.Moved != 0 {
+		out.Moved = ptr(money(fm.Moved))
+	}
 	if fm.Forecast != 0 {
 		out.Forecast = ptr(money(fm.Forecast))
 	}
@@ -383,6 +402,7 @@ type listTxOut struct {
 	Count        int     `json:"count"`
 	Income       int64   `json:"total_income_cents"`
 	Expense      int64   `json:"total_expense_cents"`
+	Moved        int64   `json:"between_own_accounts_cents,omitempty" jsonschema:"entre contas suas (entrou − saiu): fora das receitas e dos gastos"`
 }
 
 func (t *tools) listTransactions(ctx context.Context, _ *mcp.CallToolRequest, in listTxIn) (*mcp.CallToolResult, listTxOut, error) {
@@ -407,6 +427,10 @@ func (t *tools) listTransactions(ctx context.Context, _ *mcp.CallToolRequest, in
 	}
 	for _, e := range es {
 		out.Transactions = append(out.Transactions, txOf(e))
+		if e.Transfer() {
+			out.Moved += e.Signed()
+			continue
+		}
 		if e.Kind == finance.Income {
 			out.Income += e.Amount
 		} else {

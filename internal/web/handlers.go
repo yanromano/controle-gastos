@@ -185,7 +185,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 	}
 
 	monthEntries := filter(o.Entries, func(e finance.Entry) bool { return e.Month() == sel })
-	expCats := byCategory(filter(monthEntries, func(e finance.Entry) bool { return e.Kind == finance.Expense }))
+	expCats := byCategory(filter(monthEntries, func(e finance.Entry) bool { return e.Kind == finance.Expense && !e.Transfer() }))
 	catMonth, err := svcOf(r).MonthCategories(finance.Expense, sel)
 	if err != nil {
 		s.fail(w, err)
@@ -255,6 +255,15 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	pastTot, nextTot := sumRows(rows, true), sumRows(rows, false)
+	// the selected month's cash: start, after the salary, lowest, end
+	var selFlow *finance.FlowMonth
+	hasMoved := false
+	for i := range flowRows {
+		if flowRows[i].Month == sel {
+			selFlow = &flowRows[i]
+		}
+		hasMoved = hasMoved || flowRows[i].Moved != 0
+	}
 	// crypto and other assets: shown with the cash as the net worth, never in it
 	nonCash, err := svcOf(r).NonCashTotal()
 	if err != nil {
@@ -265,7 +274,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, "dashboard", page{
 		"Title": "Início", "Month": sel, "Prev": sel.Add(-1), "Next": sel.Add(1), "Current": cur, "Welcome": !hasData, "Budget": budget, "BudHow": budHow,
 		"Today": today, "Sum": selSum, "HasCards": svcOf(r).CardsEnabled(), "Snap": o.Snapshot, "Flow": flow, "Cash": o.Cash,
-		"FlowRows": rows, "PastTot": pastTot, "NextTot": nextTot,
+		"FlowRows": rows, "PastTot": pastTot, "NextTot": nextTot, "SelFlow": selFlow, "HasMoved": hasMoved,
 		"PastN": len(pastRows), "NextN": len(nextRows),
 		"ExpCats": expCats, "CatMax": catMax(expCats), "CatAvg": catMonth, "CatClosed": sel < cur, "ProjectedCount": projectedCount, "Chart": cd,
 		"Fc": o.Forecast, "FcEnd": fcEnd(o.Forecast), "NonCash": nonCash, "Patrimony": flow.Current + nonCash,
@@ -512,9 +521,13 @@ func (s *Server) list(kind finance.Kind) http.HandlerFunc {
 		prev := filter(entries, func(e finance.Entry) bool { return ofKind(e) && e.Month() == mes.Add(-1) })
 		skipped = filter(skipped, func(e finance.Entry) bool { return ofKind(e) && e.Month() == mes })
 
-		var total, prevTotal, projected int64
+		var total, prevTotal, projected, moved int64
 		buckets := map[finance.Bucket]int64{}
 		for _, e := range cur {
+			if e.Transfer() { // between own accounts: listed, not in the totals
+				moved += e.Amount
+				continue
+			}
 			total += e.Amount
 			buckets[e.Group()] += e.Amount
 			if e.Projected {
@@ -535,7 +548,9 @@ func (s *Server) list(kind finance.Kind) http.HandlerFunc {
 			split = append(split, bucketRow{Key: b.k, Label: b.l, Total: buckets[b.k], Pct: ratioOf(buckets[b.k], total)})
 		}
 		for _, e := range prev {
-			prevTotal += e.Amount
+			if !e.Transfer() {
+				prevTotal += e.Amount
+			}
 		}
 		cats, err := svcOf(r).Store().Categories(kind)
 		if err != nil {
@@ -580,7 +595,9 @@ func (s *Server) list(kind finance.Kind) http.HandlerFunc {
 			shown = filter(cur, func(e finance.Entry) bool { return e.Category == catSel })
 		}
 		for _, e := range shown {
-			shownTotal += e.Amount
+			if !e.Transfer() || catSel != "" {
+				shownTotal += e.Amount
+			}
 		}
 		back, nav := kindPath(kind)+"?mes="+mes.String(), kindPath(kind)
 		if analysis {
@@ -592,7 +609,7 @@ func (s *Server) list(kind finance.Kind) http.HandlerFunc {
 		s.render(w, r, "list", page{
 			"Title": title, "Kind": string(kind), "IsIncome": kind == finance.Income, "Path": kindPath(kind),
 			"Month": mes, "Prev": mes.Add(-1), "Next": mes.Add(1), "Today": today, "Current": finance.MonthOf(today),
-			"Entries": cur, "Skipped": skipped, "Total": total, "PrevTotal": prevTotal, "Diff": total - prevTotal,
+			"Entries": cur, "Skipped": skipped, "Total": total, "PrevTotal": prevTotal, "Diff": total - prevTotal, "Moved": moved,
 			"Projected": projected, "Real": total - projected, "ByCat": cats6.Cats, "MaxCat": cats6.Max(), "CatMonth": cats6, "Split": split,
 			"ByPayment": byPayment(cur, total), "Rows": catRows(shown, catSel != ""),
 			"Cat": catSel, "Shown": len(shown), "ShownTotal": shownTotal, "Base": kindPath(kind) + "?mes=" + mes.String(), "NavBase": nav,

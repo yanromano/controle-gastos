@@ -147,7 +147,15 @@ the fatura page, the cards page and in `get_statement` (`bank`). `list_card_bill
 the bank's bill with the app line by line. A card credit refunding a charge of the same value on the same bill
 (`ofPairRefunds`: a cancelled purchase, interest waived as "Encerramento de dívida"; never the bill's payment)
 cancels it: neither counts, and a charge imported before is deleted once (`ofRefundKey`; only rows imported from
-the bank). A refund on another bill leaves the purchase.
+the bank). A refund on another bill leaves the purchase. Money between the holder's own accounts (`isOwnTransfer`)
+comes in as the system category "Entre contas suas" (`finance.TransferCategory`, both kinds; `ofTransferKey` reads
+again, once, the ones an older version only skipped): `Entry.Transfer()` moves the cash but stays out of income,
+spending, budget, forecast, category reports, list totals and recurrence suggestions, and is never a duplicate twin.
+Both sides of a transfer between two connected accounts cancel out; one from an account outside the cash (or an
+investment of the person coming back, recategorized by hand) changes the cash. `MonthlyFlow` walks each month day by
+day: `Low`/`LowDate`, the largest "Salário" income (`Pay`, `PayDate`) and `AfterPay`, and `Moved` (Opening + In − Out +
+Moved = Closing), shown as "Caixa em <mês>" in the home Caixa block, an "Entre contas" column in the flow table, and in
+`get_overview`'s `monthly_flow`.
 
 Binance (`internal/app/binance.go`, client in `binance_client.go`) is read-only crypto balances, per wallet, no admin
 gate: the wallet saves one API key (`binance_accounts`, secret sealed with `APP_DATA_KEY`), refused unless Binance's

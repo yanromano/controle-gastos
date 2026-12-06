@@ -33,12 +33,30 @@ type FlowMonth struct {
 	Variable int64 // launched day-to-day spending (Entry.Variable), inside Card/Other
 	Closing  int64
 	Low      int64
+	// Moved is the net money moved between own accounts in the month (in
+	// minus out): it changes the cash but is not in In or Out, so
+	// Opening + In - Out + Moved = Closing.
+	Moved int64
+	// MonthlyFlow: the month's cash day by day. LowDate is the day of Low
+	// (zero: the month began at its lowest). Pay is the month's largest
+	// salary (SalaryCategory) and AfterPay the cash at the end of its day.
+	LowDate  time.Time
+	Pay      int64
+	PayDate  time.Time
+	AfterPay int64
 }
+
+// HasPay reports whether a salary came in the month.
+func (f FlowMonth) HasPay() bool { return !f.PayDate.IsZero() }
 
 // Net is the month's surplus: income minus everything already committed.
 func (f FlowMonth) Net() int64 { return f.In - f.Out }
 
 func (f *FlowMonth) add(e Entry) {
+	if e.Transfer() {
+		f.Moved += e.Signed()
+		return
+	}
 	if e.Kind == Income {
 		f.In += e.Amount
 		return
@@ -82,6 +100,7 @@ func SumFlow(months []FlowMonth) FlowMonth {
 		t.Other += m.Other
 		t.Forecast += m.Forecast
 		t.Variable += m.Variable
+		t.Moved += m.Moved
 	}
 	return t
 }
@@ -96,14 +115,41 @@ func MonthlyFlow(entries []Entry, snap Snapshot, today time.Time, from, to Month
 		snap = Snapshot{Date: today}
 	}
 	cur := MonthOf(today)
+	sorted := byCashDay(entries)
 	out := make([]FlowMonth, 0, int(to-from)+1)
 	for m := from; m <= to; m++ {
 		fm := FlowMonth{Month: m, Past: m < cur, Current: m == cur,
 			Opening: BalanceAt(entries, snap, m.First().AddDate(0, 0, -1)),
 			Closing: BalanceAt(entries, snap, m.Last())}
-		for _, e := range entries {
-			if MonthOf(e.CashDay()) == m {
-				fm.add(e)
+		// the month day by day: the lowest end-of-day cash, and the cash
+		// once the salary is in
+		bal := fm.Opening
+		fm.Low = bal
+		var pay *Entry
+		for i := range sorted {
+			if e := sorted[i]; MonthOf(e.CashDay()) == m && e.Kind == Income && e.Category == SalaryCategory &&
+				(pay == nil || e.Amount > pay.Amount) {
+				pay = &sorted[i]
+			}
+		}
+		if pay != nil {
+			fm.Pay, fm.PayDate = pay.Amount, pay.CashDay()
+		}
+		for i := 0; i < len(sorted); {
+			day := sorted[i].CashDay()
+			if MonthOf(day) != m {
+				i++
+				continue
+			}
+			for ; i < len(sorted) && sorted[i].CashDay().Equal(day); i++ {
+				fm.add(sorted[i])
+				bal += sorted[i].Signed()
+			}
+			if bal < fm.Low {
+				fm.Low, fm.LowDate = bal, day
+			}
+			if pay != nil && day.Equal(fm.PayDate) {
+				fm.AfterPay = bal
 			}
 		}
 		out = append(out, fm)
@@ -183,7 +229,7 @@ func ProjectCash(entries []Entry, snap Snapshot, today time.Time, n int) CashFlo
 				cf.Points = append(cf.Points, FlowPoint{e.CashDay(), bal})
 			}
 			if bal < fm.Low {
-				fm.Low = bal
+				fm.Low, fm.LowDate = bal, e.CashDay()
 			}
 			if bal < cf.Low {
 				cf.Low, cf.LowDate = bal, e.CashDay()

@@ -636,6 +636,12 @@ type ofCand struct {
 	// same bill (ofPairRefunds): the bank id of that charge, which does not
 	// count; deleted if imported before, once (ofRefundKey).
 	refundOf string
+	// transfer: money between the person's own accounts (isOwnTransfer). It
+	// comes in as "Entre contas suas": it moves the cash (from or to an
+	// account outside it) but is neither income nor spending, and both sides
+	// of a transfer between two connected accounts cancel out. Transfers
+	// skipped before this rule are read again once (ofTransferKey).
+	transfer bool
 	// person: on the account, the other side is a person (CPF), or looks
 	// like one: a utility category from the bank is then a mistake.
 	person bool
@@ -724,7 +730,7 @@ func (s *Service) ofCandidate(a OFAccount, t OFTransaction, importFrom time.Time
 		case isHouseholdTransfer(t, desc, out, household):
 			c.skip = "transferência com pessoa da casa (a renda dela já entra nas receitas)"
 		case isOwnTransfer(a, t, desc, out):
-			c.skip = "transferência entre contas suas"
+			c.transfer = true
 		case out && isBillPayment(t.Category, desc):
 			c.skip = "pagamento da fatura (as compras do cartão entram uma a uma)"
 		case !out && isCardTopUp(desc):
@@ -918,6 +924,9 @@ func (s *Service) decide(cands []ofCand) ([]OFRow, error) {
 			if c.refundOf != "" {
 				ids = append(ids, ofRefundKey(c.ext))
 			}
+			if c.transfer {
+				ids = append(ids, ofTransferKey(c.ext))
+			}
 		}
 	}
 	seen, err := s.st.OpenFinanceSeen(ids)
@@ -933,6 +942,9 @@ func (s *Service) decide(cands []ofCand) ([]OFRow, error) {
 		}
 		if c.refundOf != "" {
 			key = ofRefundKey(c.ext)
+		}
+		if c.transfer {
+			key = ofTransferKey(c.ext)
 		}
 		if c.ignore || seen[key] {
 			continue
@@ -990,6 +1002,16 @@ func (s *Service) decide(cands []ofCand) ([]OFRow, error) {
 	if err != nil {
 		return nil, err
 	}
+	var transfers []string
+	for _, c := range todo {
+		if c.transfer {
+			transfers = append(transfers, c.ext)
+		}
+	}
+	imported, err := s.st.TxIDsByExternal(transfers)
+	if err != nil {
+		return nil, err
+	}
 	usedOcc := map[string]bool{}
 	recs, err := s.st.Recurrences()
 	if err != nil {
@@ -1000,7 +1022,7 @@ func (s *Service) decide(cands []ofCand) ([]OFRow, error) {
 	// category and month: a fixed bill or income already entered that month
 	entered := map[string]finance.Entry{}
 	for _, e := range existing {
-		if e.Projected || e.StatementRest || e.ID == 0 || mine[e.ID] {
+		if e.Projected || e.StatementRest || e.ID == 0 || mine[e.ID] || e.Transfer() {
 			continue
 		}
 		entered[ofMonthKey(e.Kind, e.CategoryID, finance.MonthOf(e.Date))] = e
@@ -1017,6 +1039,30 @@ func (s *Service) decide(cands []ofCand) ([]OFRow, error) {
 				used[id] = true
 				r.deleteID, r.refund = id, true
 			}
+			rows = append(rows, r)
+			continue
+		}
+		if c.transfer {
+			r.applyKey = ofTransferKey(c.ext)
+			if _, ok := imported[c.ext]; ok {
+				// imported before this rule (as income or spending): not twice
+				r.Status, r.Note = OFSkipped, "transferência entre contas suas, já no app"
+				rows = append(rows, r)
+				continue
+			}
+			ref := CategoryRef{Name: finance.TransferCategory, Create: true}
+			if cat, ok, err := s.findCategory(c.tx.Kind, finance.TransferCategory); err == nil && ok {
+				ref = CategoryRef{ID: cat.ID}
+			}
+			in := c.tx
+			in.Category, r.Category = ref, finance.TransferCategory
+			row, err := s.txInput(in)
+			if err != nil {
+				return nil, err
+			}
+			row.ExternalID, row.OccurredAt = c.ext, c.at
+			r.Status, r.row = OFNew, row
+			r.Note = "transferência entre contas suas: mexe no caixa, não é receita nem gasto"
 			rows = append(rows, r)
 			continue
 		}
@@ -1136,7 +1182,7 @@ func ofSameTx(existing []finance.Entry, c ofCand, used, mine map[int64]bool) (fi
 	var best finance.Entry
 	bestDays := -1.0
 	for _, e := range existing {
-		if used[e.ID] || e.Projected || e.StatementRest || e.ID == 0 || e.Kind != c.tx.Kind {
+		if used[e.ID] || e.Projected || e.StatementRest || e.ID == 0 || e.Kind != c.tx.Kind || e.Transfer() {
 			continue
 		}
 		if !c.at.IsZero() && !e.OccurredAt.IsZero() {
@@ -1402,6 +1448,10 @@ func (a *App) KeepOpenFinanceSynced(ctx context.Context, logf func(string, ...an
 
 // ofIOFRefundDays is how far back an IOF refund looks for the IOF it gives back.
 const ofIOFRefundDays = 180
+
+// ofTransferKey marks a transfer between own accounts as brought in as
+// "Entre contas suas" (before that rule, such transfers were only skipped).
+func ofTransferKey(ext string) string { return "entre-contas:" + ext }
 
 // ofIOFRefundKey marks an IOF refund as applied (its IOF deleted).
 func ofIOFRefundKey(ext string) string { return "iof-estorno:" + ext }

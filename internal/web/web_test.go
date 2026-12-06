@@ -145,6 +145,24 @@ func TestPagesRequireLoginAndRender(t *testing.T) {
 		}
 	}
 
+	// the month's cash: start, after the salary, lowest, end; money from
+	// another account of hers moves the cash outside income and spending
+	post("/lancamentos", url.Values{"kind": {"income"}, "date": {"2026-11-06"}, "amount": {"2000"}, "new_category": {"Salário"}})
+	post("/lancamentos", url.Values{"kind": {"income"}, "date": {"2026-11-09"}, "amount": {"300"}, "new_category": {"Entre contas suas"}, "description": {"Do outro banco"}})
+	res, _ = client.Get(ts.URL + "/?mes=2026-11")
+	body, _ = io.ReadAll(res.Body)
+	for _, want := range []string{"Caixa em", "Depois do salário", "Menor saldo", "Fim do mês", ">Entre contas<", "entre contas suas: mexe no caixa"} {
+		if !strings.Contains(string(body), want) {
+			t.Errorf("home page without %q", want)
+		}
+	}
+	res, _ = client.Get(ts.URL + "/receitas?mes=2026-11")
+	body, _ = io.ReadAll(res.Body)
+	if !strings.Contains(string(body), "fora do total") || !strings.Contains(string(body), "<span>R$ 7.000,00</span>") ||
+		!strings.Contains(string(body), `fora dele <span class="money"><span>R$ 300,00</span>`) {
+		t.Errorf("income list should leave the move out of the total (Empresa 5.000 + Salário 2.000)")
+	}
+
 	// Dec/2026 projected parcel = parcela 12 of the SAC table (915,15 + 3.605,00 + 79,88)
 	res, _ = client.Get(ts.URL + "/gastos?mes=2026-12")
 	body, _ = io.ReadAll(res.Body)

@@ -30,6 +30,9 @@ func Summarize(entries []Entry, from, to Month) []MonthSummary {
 		if m < from || m > to {
 			continue
 		}
+		if e.Transfer() {
+			continue // between own accounts: neither income nor spending
+		}
 		s := &out[m-from]
 		if e.Kind == Income {
 			s.Income += e.Amount
